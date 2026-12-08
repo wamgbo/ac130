@@ -1,0 +1,3067 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AC-130U SPOOKY II // 旗艦級空中砲艇模擬系統</title>
+  <meta name="description" content="高精度 AC-130U 空中砲艇 FLIR 模擬遊戲：3D 盤旋戰場、4 種武裝（25mm/40mm/105mm/雷射導引飛彈）、熱煙粒子與戰術雷達。" />
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #050607;
+      color: #e5e7eb;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Noto Sans TC", monospace;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: none;
+      touch-action: none;
+    }
+
+    .flir-scanlines {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 0) 0px,
+        rgba(0, 0, 0, 0) 2px,
+        rgba(0, 0, 0, 0.13) 3px,
+        rgba(0, 0, 0, 0.13) 4px
+      );
+    }
+
+    .flir-vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 6;
+      background: radial-gradient(circle at 50% 50%, transparent 52%, rgba(0, 0, 0, 0.72) 100%);
+    }
+
+    .hud-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    .hud-interactive { pointer-events: auto; }
+
+    .hud-box {
+      background: rgba(7, 9, 12, 0.64);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      backdrop-filter: blur(8px);
+    }
+
+    .hud-btn {
+      background: rgba(9, 11, 14, 0.76);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: rgba(255, 255, 255, 0.84);
+      transition: all 0.14s ease;
+      cursor: pointer;
+    }
+
+    .hud-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+      border-color: rgba(255, 255, 255, 0.58);
+      color: #ffffff;
+    }
+
+    .hud-btn.active {
+      background: rgba(255, 255, 255, 0.94);
+      color: #050607;
+      border-color: #ffffff;
+      font-weight: 700;
+    }
+
+    @keyframes blinkAlert {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.2; }
+    }
+    .blink-alert { animation: blinkAlert 0.4s infinite; }
+
+    .tactical-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      background: rgba(4, 6, 8, 0.86);
+      backdrop-filter: blur(12px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <div class="flir-scanlines"></div>
+  <div class="flir-vignette"></div>
+
+  <!-- MILITARY FLIR HUD -->
+  <div class="hud-layer flex flex-col justify-between p-3 sm:p-4">
+    <!-- TOP BAR -->
+    <div class="flex items-start justify-between gap-2 text-[11px] tracking-wider">
+      <!-- Left: Aircraft & Sensor Telemetry -->
+      <div class="hud-box px-3 py-2 rounded space-y-1 min-w-[195px]">
+        <div class="flex items-center justify-between gap-2 font-bold text-white">
+          <span>AC-130U SPOOKY II</span>
+          <span id="hud-flir-tag" class="px-1.5 py-0.5 bg-white text-black text-[10px] font-bold">WHOT</span>
+        </div>
+        <div class="text-white/75 flex gap-3 text-[10px]">
+          <span>ALT <strong class="text-white">22,500</strong></span>
+          <span>BANK <strong class="text-white">28°L</strong></span>
+          <span>ZOOM <strong id="hud-zoom" class="text-white">1.0x</strong></span>
+        </div>
+        <div class="text-white/60 text-[10px] flex justify-between">
+          <span>GRID <strong id="hud-grid" class="text-white/90">N34.2 E68.9</strong></span>
+          <span id="hud-laser-tag" class="text-emerald-300 hidden">LSR DESIG</span>
+        </div>
+      </div>
+
+      <!-- Center: Heading Compass Tape + Mission Bar + Alerts -->
+      <div class="flex flex-col items-center gap-1.5 max-w-lg flex-1">
+        <!-- Live Compass Strip -->
+        <div class="hud-box px-3 py-1 rounded flex items-center gap-3 text-[10px] text-white/80">
+          <span id="compass-tape" class="font-mono tracking-[0.2em]">330 · 345 · [000] · 015 · 030</span>
+        </div>
+
+        <!-- Mission Status -->
+        <div class="hud-box px-3.5 py-1.5 rounded flex flex-wrap items-center justify-center gap-3 text-[11px]">
+          <span id="hud-mode-stat">OBJ <strong id="hud-wave" class="text-white">WP 1/3</strong></span>
+          <span class="text-white/25">|</span>
+          <span>SQUAD <strong id="hud-squad-state" class="text-amber-300">行軍中</strong></span>
+          <span class="text-white/25">|</span>
+          <span>HOSTILES <strong id="hud-enemies" class="text-white">0</strong></span>
+          <span class="text-white/25">|</span>
+          <span>VIPER-1 <strong id="hud-friendly-hp" class="text-emerald-300">100%</strong></span>
+          <span class="text-white/25 hidden sm:inline">|</span>
+          <span class="hidden sm:inline">SCORE <strong id="hud-score" class="text-white">0</strong></span>
+        </div>
+
+        <div
+          id="missile-warning"
+          class="hidden px-4 py-1 rounded bg-red-600/90 border border-red-300 text-white font-bold text-[11px] blink-alert"
+        >
+          ⚠ SAM LAUNCH DETECTED — PRESS [SPACE] TO POP FLARES ⚠
+        </div>
+
+        <div
+          id="radio-banner"
+          class="px-3 py-1 rounded bg-black/70 border border-white/15 text-[10px] sm:text-[11px] text-white/90 max-w-md text-center truncate"
+        >
+          OVERLORD: 盤旋軌道鎖定，掩護地面特戰小隊 VIPER-1 執行任務！
+        </div>
+      </div>
+
+      <!-- Right: Quick Sensor Buttons + Mini Tactical Radar -->
+      <div class="flex flex-col items-end gap-2">
+        <div class="hud-interactive flex items-center gap-1.5">
+          <button id="btn-lock" type="button" class="hud-btn px-2.5 py-1.5 rounded text-[10px]" title="鎖定目標並計算提前量 (E)">LOCK [E]</button>
+          <button id="btn-track" type="button" class="hud-btn px-2.5 py-1.5 rounded text-[10px]" title="鏡頭自動追蹤小隊 (T)">TRACK [T]</button>
+          <button id="btn-flir" type="button" class="hud-btn px-2.5 py-1.5 rounded text-[10px]" title="切換熱成像模式 (F)">FLIR [F]</button>
+          <button id="btn-zoom" type="button" class="hud-btn px-2.5 py-1.5 rounded text-[10px]" title="切換變焦 (Z/滾輪)">ZOOM [Z]</button>
+          <button id="btn-audio" type="button" class="hud-btn px-2.5 py-1.5 rounded text-[10px]" title="切換音效 (M)">SFX: ON</button>
+        </div>
+
+        <!-- Tactical Minimap Radar -->
+        <div class="hidden sm:block hud-box p-1.5 rounded">
+          <canvas id="radar-canvas" width="112" height="112" class="block"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTTOM BAR -->
+    <div class="flex flex-col md:flex-row items-stretch md:items-end justify-between gap-2.5">
+      <!-- 4 Weapons (Limited Ammo) + Flares + Squad Order -->
+      <div class="hud-interactive flex flex-wrap items-center gap-1.5">
+        <button id="wpn-0" type="button" class="hud-btn active px-2.5 py-2 rounded text-left min-w-[100px]">
+          <div class="flex justify-between text-[10px]">
+            <span>[1] 25mm</span><span id="wpn-0-ammo" class="font-bold">320</span>
+          </div>
+          <div class="flex justify-between text-[9px] opacity-75 mt-0.5">
+            <span>GAU-12</span><span id="wpn-0-st">RDY</span>
+          </div>
+          <div class="w-full h-1 bg-black/30 mt-1 rounded overflow-hidden">
+            <div id="wpn-0-bar" class="h-full bg-current" style="width:100%"></div>
+          </div>
+        </button>
+
+        <button id="wpn-1" type="button" class="hud-btn px-2.5 py-2 rounded text-left min-w-[100px]">
+          <div class="flex justify-between text-[10px]">
+            <span>[2] 40mm</span><span id="wpn-1-ammo" class="font-bold">60</span>
+          </div>
+          <div class="flex justify-between text-[9px] opacity-75 mt-0.5">
+            <span>BOFORS</span><span id="wpn-1-st">RDY</span>
+          </div>
+          <div class="w-full h-1 bg-black/30 mt-1 rounded overflow-hidden">
+            <div id="wpn-1-bar" class="h-full bg-current" style="width:100%"></div>
+          </div>
+        </button>
+
+        <button id="wpn-2" type="button" class="hud-btn px-2.5 py-2 rounded text-left min-w-[100px]">
+          <div class="flex justify-between text-[10px]">
+            <span>[3] 105mm</span><span id="wpn-2-ammo" class="font-bold">16</span>
+          </div>
+          <div class="flex justify-between text-[9px] opacity-75 mt-0.5">
+            <span>HOWITZER</span><span id="wpn-2-st">RDY</span>
+          </div>
+          <div class="w-full h-1 bg-black/30 mt-1 rounded overflow-hidden">
+            <div id="wpn-2-bar" class="h-full bg-current" style="width:100%"></div>
+          </div>
+        </button>
+
+        <button id="wpn-3" type="button" class="hud-btn px-2.5 py-2 rounded text-left min-w-[104px]">
+          <div class="flex justify-between text-[10px]">
+            <span>[4] AGM-114</span><span id="wpn-3-ammo" class="font-bold">6</span>
+          </div>
+          <div class="flex justify-between text-[9px] opacity-75 mt-0.5">
+            <span>HELLFIRE</span><span id="wpn-3-st">RDY</span>
+          </div>
+          <div class="w-full h-1 bg-black/30 mt-1 rounded overflow-hidden">
+            <div id="wpn-3-bar" class="h-full bg-current" style="width:100%"></div>
+          </div>
+        </button>
+
+        <button id="btn-flare" type="button" class="hud-btn px-2.5 py-2 rounded text-left min-w-[88px]">
+          <div class="flex justify-between text-[10px]">
+            <span>[SPC] 干擾</span><span id="flare-ammo" class="font-bold">8</span>
+          </div>
+          <div id="flare-status" class="text-[9px] opacity-80 mt-1">FLARES: RDY</div>
+        </button>
+
+        <button id="btn-squad-order" type="button" class="hud-btn px-2.5 py-2 rounded text-left min-w-[96px]" title="下達小隊紮營休整或繼續推進指令 (G)">
+          <div class="text-[10px]">[G] 小隊指令</div>
+          <div id="squad-order-label" class="text-[9px] opacity-85 mt-1">紮營休整</div>
+        </button>
+      </div>
+
+      <!-- Kill Feed & Controls -->
+      <div class="flex flex-col items-end gap-1.5 text-[10px]">
+        <div id="kill-feed" class="flex flex-col items-end gap-1 min-h-[42px]"></div>
+        <div class="hud-box px-2.5 py-1 rounded text-white/60 hidden lg:block">
+          左鍵射擊 · 右鍵拖曳/WASD 移鏡 · 滾輪/Z 變焦(8.5x) · G 下令紮營/推進 · T 追蹤小隊
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- START / GAME OVER BRIEFING MODAL -->
+  <div id="briefing-modal" class="tactical-modal">
+    <div class="max-w-xl w-full hud-box rounded-xl p-6 sm:p-7 text-white shadow-2xl">
+      <div class="flex items-center justify-between border-b border-white/15 pb-3 mb-4">
+        <div>
+          <div class="text-[10px] text-white/55 tracking-[0.22em]">AC-130U SPOOKY II // 22,500 FT HIGH-ALT FLIR</div>
+          <h1 id="modal-title" class="text-2xl font-bold tracking-wider mt-1">選擇戰術任務類型</h1>
+        </div>
+        <span class="px-2 py-1 text-[10px] border border-white/30 rounded text-white/85">有限彈藥模式</span>
+      </div>
+
+      <!-- Mission Mode Selector -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-4">
+        <button id="mode-advance" type="button" class="hud-btn active p-3 rounded text-left">
+          <div class="text-xs font-bold">模式 1：長途護送推進 (SPEARHEAD)</div>
+          <div class="text-[10px] opacity-80 mt-1 leading-relaxed">
+            護送地面小隊橫越戰區前往撤離點。小隊會自動紮營升火、討論戰術回血，遭遇突襲時會丟出信號彈請求轟炸！
+          </div>
+        </button>
+        <button id="mode-defense" type="button" class="hud-btn p-3 rounded text-left">
+          <div class="text-xs font-bold">模式 2：基地防衛戰 (FOB DEFENSE)</div>
+          <div class="text-[10px] opacity-80 mt-1 leading-relaxed">
+            經典高空盤旋防衛戰，守衛中央停機坪基地，抵禦一波波敵方步兵、坦克與 SAM 防空雷達車進攻。
+          </div>
+        </button>
+      </div>
+
+      <p id="modal-desc" class="text-xs text-white/75 leading-relaxed mb-4">
+        ⚠ 本次任務 <strong>AC-130 彈藥數量有限</strong>（25mm×320 / 40mm×60 / 105mm×16 / 地獄火×6）。請善用高倍變焦辨識目標並節約彈藥；小隊抵達紮營點或清完波次可獲得補給！
+      </p>
+
+      <div id="modal-stats" class="hidden grid grid-cols-3 gap-2 mb-5 text-center">
+        <div class="bg-white/5 border border-white/15 rounded p-2.5">
+          <div class="text-[10px] text-white/50">FINAL SCORE</div>
+          <div id="stat-final-score" class="text-lg font-bold mt-0.5">0</div>
+        </div>
+        <div class="bg-white/5 border border-white/15 rounded p-2.5">
+          <div class="text-[10px] text-white/50">OBJECTIVE</div>
+          <div id="stat-final-wave" class="text-lg font-bold mt-0.5">0</div>
+        </div>
+        <div class="bg-white/5 border border-white/15 rounded p-2.5">
+          <div class="text-[10px] text-white/50">HOSTILES KIA</div>
+          <div id="stat-final-kills" class="text-lg font-bold mt-0.5">0</div>
+        </div>
+      </div>
+
+      <button
+        id="btn-start-mission"
+        type="button"
+        class="w-full py-3 rounded bg-white text-black font-bold text-sm tracking-widest hover:bg-neutral-200 transition cursor-pointer"
+      >
+        啟動火控系統並起飛 (ENGAGE)
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // =========================================================
+      // 1. CANVAS SETUP & PROCEDURAL AUDIO ENGINE
+      // =========================================================
+      const canvas = document.getElementById('game-canvas');
+      const ctx = canvas.getContext('2d');
+      const radarCanvas = document.getElementById('radar-canvas');
+      const rCtx = radarCanvas ? radarCanvas.getContext('2d') : null;
+
+      let W = window.innerWidth;
+      let H = window.innerHeight;
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+        W = window.innerWidth;
+        H = window.innerHeight;
+        canvas.width = Math.floor(W * dpr);
+        canvas.height = Math.floor(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      resize();
+      window.addEventListener('resize', resize);
+
+      class GunshipAudio {
+        constructor() {
+          this.ctx = null;
+          this.enabled = true;
+          this.noiseBuf = null;
+          this.engineGain = null;
+        }
+        init() {
+          if (this.ctx) {
+            if (this.ctx.state === 'suspended') this.ctx.resume();
+            return;
+          }
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          this.ctx = new AC();
+          const len = this.ctx.sampleRate * 2;
+          this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+          const data = this.noiseBuf.getChannelData(0);
+          for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+
+          // C-130 cabin turboprop hum
+          const osc = this.ctx.createOscillator();
+          const lp = this.ctx.createBiquadFilter();
+          this.engineGain = this.ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.value = 62;
+          lp.type = 'lowpass';
+          lp.frequency.value = 135;
+          this.engineGain.gain.value = this.enabled ? 0.045 : 0.0001;
+          osc.connect(lp); lp.connect(this.engineGain); this.engineGain.connect(this.ctx.destination);
+          osc.start();
+        }
+        setEnabled(on) {
+          this.enabled = on;
+          if (this.engineGain && this.ctx) {
+            this.engineGain.gain.setTargetAtTime(on ? 0.045 : 0.0001, this.ctx.currentTime, 0.1);
+          }
+        }
+        playFire(wpnIdx) {
+          if (!this.enabled || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          if (wpnIdx === 0) {
+            const src = this.ctx.createBufferSource();
+            src.buffer = this.noiseBuf;
+            const bp = this.ctx.createBiquadFilter();
+            bp.type = 'bandpass'; bp.frequency.value = 950;
+            const g = this.ctx.createGain();
+            g.gain.setValueAtTime(0.13, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+            src.connect(bp); bp.connect(g); g.connect(this.ctx.destination);
+            src.start(now); src.stop(now + 0.065);
+          } else if (wpnIdx === 1) {
+            const osc = this.ctx.createOscillator();
+            const g = this.ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(165, now);
+            osc.frequency.exponentialRampToValueAtTime(40, now + 0.18);
+            g.gain.setValueAtTime(0.26, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.20);
+            osc.connect(g); g.connect(this.ctx.destination);
+            osc.start(now); osc.stop(now + 0.22);
+          } else if (wpnIdx === 2) {
+            // 105mm deep cannon + mechanical breech clank
+            const osc = this.ctx.createOscillator();
+            const g = this.ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(120, now);
+            osc.frequency.exponentialRampToValueAtTime(24, now + 0.48);
+            g.gain.setValueAtTime(0.45, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+            osc.connect(g); g.connect(this.ctx.destination);
+            osc.start(now); osc.stop(now + 0.55);
+
+            // Shell casing metallic clank 0.6s later
+            const clank = this.ctx.createOscillator();
+            const cg = this.ctx.createGain();
+            clank.type = 'square';
+            clank.frequency.setValueAtTime(520, now + 0.65);
+            clank.frequency.exponentialRampToValueAtTime(290, now + 0.78);
+            cg.gain.setValueAtTime(0.0001, now);
+            cg.gain.setValueAtTime(0.04, now + 0.65);
+            cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.82);
+            clank.connect(cg); cg.connect(this.ctx.destination);
+            clank.start(now + 0.64); clank.stop(now + 0.85);
+          } else {
+            // AGM-114 Hellfire missile rocket whoosh
+            const src = this.ctx.createBufferSource();
+            src.buffer = this.noiseBuf;
+            const bp = this.ctx.createBiquadFilter();
+            bp.type = 'bandpass';
+            bp.frequency.setValueAtTime(1600, now);
+            bp.frequency.exponentialRampToValueAtTime(420, now + 0.75);
+            const g = this.ctx.createGain();
+            g.gain.setValueAtTime(0.24, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
+            src.connect(bp); bp.connect(g); g.connect(this.ctx.destination);
+            src.start(now); src.stop(now + 0.82);
+          }
+        }
+        playExplosion(power) {
+          if (!this.enabled || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const dur = power > 1.8 ? 1.35 : power > 0.8 ? 0.65 : 0.25;
+          const src = this.ctx.createBufferSource();
+          src.buffer = this.noiseBuf;
+          const lp = this.ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(power > 1.8 ? 480 : 760, now);
+          lp.frequency.exponentialRampToValueAtTime(75, now + dur);
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(Math.min(0.45, 0.14 * power), now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+          src.connect(lp); lp.connect(g); g.connect(this.ctx.destination);
+          src.start(now); src.stop(now + dur + 0.05);
+        }
+        playAlarm() {
+          if (!this.enabled || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(1220, now);
+          g.gain.setValueAtTime(0.055, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+          osc.connect(g); g.connect(this.ctx.destination);
+          osc.start(now); osc.stop(now + 0.13);
+        }
+        playFlare() {
+          if (!this.enabled || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          for (let i = 0; i < 4; i++) {
+            const t = now + i * 0.055;
+            const src = this.ctx.createBufferSource();
+            src.buffer = this.noiseBuf;
+            const hp = this.ctx.createBiquadFilter();
+            hp.type = 'highpass'; hp.frequency.value = 1500;
+            const g = this.ctx.createGain();
+            g.gain.setValueAtTime(0.11, t);
+            g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+            src.connect(hp); hp.connect(g); g.connect(this.ctx.destination);
+            src.start(t); src.stop(t + 0.17);
+          }
+        }
+      }
+      const sfx = new GunshipAudio();
+
+      // =========================================================
+      // 2. WEAPONS & SENSOR SPECS
+      // =========================================================
+      const WEAPONS = [
+        { name: '25mm GAU-12', interval: 0.07, tof: 1.05, blast: 17, dmg: 26, recoil: 2.0, spread: 9, heat: 0.042, cool: 0.28, auto: true, power: 0.5 },
+        { name: '40mm BOFORS', interval: 0.34, tof: 1.85, blast: 44, dmg: 82, recoil: 6.2, spread: 5, heat: 0.17, cool: 0.32, auto: true, power: 1.2 },
+        { name: '105mm HOWITZER', interval: 3.0, tof: 2.85, blast: 125, dmg: 260, recoil: 19.0, spread: 3, heat: 1.0, cool: 1 / 3.0, auto: false, power: 2.5 },
+        { name: 'AGM-114 HELLFIRE', interval: 4.8, tof: 3.20, blast: 78, dmg: 380, recoil: 8.0, spread: 0, heat: 1.0, cool: 1 / 4.8, auto: false, power: 2.1, guided: true }
+      ];
+
+      const FLIR_MODES = ['WHOT', 'BHOT', 'NVG'];
+      const ZOOM_LEVELS = [1.0, 2.5, 5.0, 8.5];
+
+      // =========================================================
+      // 3. GAME STATE & MASSIVE DETAILED 3D THEATER (±1150 UNITS)
+      // =========================================================
+      const game = {
+        running: false,
+        missionType: 'advance', // 'advance' | 'defense'
+        elapsed: 0,
+        wave: 1,
+        score: 0,
+        kills: 0,
+        flirIdx: 0,
+        zoomIdx: 0,
+        zoomCurrent: 1.0,
+        weaponIdx: 0,
+        weaponHeat: [0, 0, 0, 0],
+        weaponCd: [0, 0, 0, 0],
+        overheated: [false, false, false, false],
+        maxAmmo: [320, 60, 16, 6],
+        ammo: [320, 60, 16, 6],
+        maxFlares: 8,
+        flaresLeft: 8,
+        flareCd: 0,
+        trackSquad: true,
+
+        // Ground Squad Advance / Camp / Ambush State Machine
+        squadState: 'MARCHING', // 'MARCHING' | 'CAMPING' | 'AMBUSHED' | 'EXTRACTED'
+        forcedCamp: false,
+        waypoints: [
+          { x: -160, z: 35, name: '集結點 ALPHA (公路西口)', campDur: 13 },
+          { x: 375, z: -25, name: '集結點 BRAVO (東河橋頭)', campDur: 14 },
+          { x: 650, z: -520, name: '撤離點 LZ ALPHA', campDur: 0, isFinal: true }
+        ],
+        wpIdx: 0,
+        campTimer: 0,
+        chatterText: '',
+        chatterTimer: 0,
+        ambushTimer: 9,
+        groundFlares: [],
+
+        // Very high-altitude heavy AC-130 pylon orbit (22,500 FT)
+        orbitAngle: 0.4,
+        orbitRadius: 1620,
+        orbitAlt: 1550,
+        pan: { x: 0, z: 0 },
+        panVel: { x: 0, z: 0 },
+        mouse: { x: W * 0.5, y: H * 0.5 },
+        firing: false,
+        rightDragging: false,
+        lastDrag: { x: 0, y: 0 },
+        shake: 0,
+        bloomAlpha: 0,
+        keys: {},
+
+        friendly: { x: 0, z: 0, hp: 100, fireTimer: 0, heading: 0 },
+        friendlySquadOffsets: [
+          { dx: -14, dz: -10 }, { dx: 16, dz: -8 }, { dx: -8, dz: 15 }, { dx: 12, dz: 14 }
+        ],
+        buildings: [],
+        fuelTanks: [],
+        compounds: [],
+        farmlands: [],
+        contours: [],
+        riverPts: [],
+        trees: [],
+        roads: [],
+        streetlights: [],
+        enemies: [],
+        wrecks: [],
+        shells: [],
+        tracers: [],
+        explosions: [],
+        smokeParticles: [],
+        sparks: [],
+        craters: [],
+        samMissiles: [],
+        flares: [],
+        lockedTarget: null,
+        civilians: [],
+        flakBursts: [],
+        aaaTracers: [],
+        pendingExplosions: [],
+        chopper: null,
+        roeViolations: 0,
+        alarmTimer: 0,
+        waveSpawnTimer: 0,
+        enemiesToSpawn: 0
+      };
+
+      function generateBattlefield() {
+        game.buildings = [
+          // Central FOB Compound around Helipad
+          { x: -60, z: -48, w: 36, d: 22, h: 17, hasTower: true, hasHvac: true },
+          { x: 58, z: -46, w: 30, d: 22, h: 15, hasTower: false, hasHvac: true },
+          { x: -56, z: 54, w: 30, d: 20, h: 14, hasTower: false, hasHvac: false },
+          { x: 56, z: 54, w: 32, d: 24, h: 16, hasTower: true, hasHvac: true },
+          // Mid-ring villages & industrial depots (some marked NO-FIRE ZONE for ROE!)
+          { x: -245, z: -165, w: 48, d: 28, h: 20, hasTower: false, hasHvac: true, isNoFire: true },
+          { x: -188, z: -180, w: 28, d: 24, h: 14, hasTower: false, hasHvac: false },
+          { x: -235, z: -215, w: 34, d: 20, h: 12, hasTower: false, hasHvac: false },
+          { x: 245, z: -205, w: 50, d: 28, h: 22, hasTower: true, hasHvac: true },
+          { x: 302, z: -165, w: 32, d: 28, h: 16, hasTower: false, hasHvac: false },
+          { x: -265, z: 215, w: 48, d: 28, h: 19, hasTower: false, hasHvac: true },
+          { x: -210, z: 252, w: 28, d: 22, h: 13, hasTower: false, hasHvac: false },
+          { x: 255, z: 225, w: 44, d: 30, h: 20, hasTower: false, hasHvac: true, isNoFire: true },
+          { x: 205, z: 262, w: 28, d: 22, h: 14, hasTower: false, hasHvac: false },
+          { x: -16, z: -340, w: 58, d: 28, h: 18, hasTower: false, hasHvac: true },
+          { x: 24, z: 355, w: 50, d: 28, h: 18, hasTower: false, hasHvac: true },
+          // Distant Outer Sector Towns, Airfield Hangars & Radar Outposts (±580..±820)
+          { x: -690, z: -480, w: 62, d: 34, h: 24, hasTower: true, hasHvac: true, isNoFire: true },
+          { x: -620, z: -510, w: 36, d: 26, h: 16, hasTower: false, hasHvac: false },
+          { x: -660, z: -420, w: 42, d: 24, h: 15, hasTower: false, hasHvac: true },
+          { x: 640, z: -560, w: 56, d: 32, h: 22, hasTower: true, hasHvac: true },
+          { x: 710, z: -520, w: 38, d: 28, h: 16, hasTower: false, hasHvac: false },
+          { x: 660, z: 540, w: 58, d: 34, h: 22, hasTower: false, hasHvac: true },
+          { x: 595, z: 585, w: 36, d: 26, h: 15, hasTower: true, hasHvac: false },
+          { x: -660, z: 540, w: 64, d: 32, h: 20, hasTower: false, hasHvac: true },
+          // Western Desert Airfield Hangars
+          { x: -835, z: 145, w: 66, d: 38, h: 22, hasTower: false, hasHvac: true },
+          { x: -835, z: 235, w: 66, d: 38, h: 22, hasTower: false, hasHvac: true },
+          { x: -820, z: 75, w: 28, d: 28, h: 32, hasTower: true, hasHvac: false },
+          // Northern & Southern Highway Checkpoints
+          { x: 42, z: -740, w: 48, d: 26, h: 16, hasTower: true, hasHvac: true },
+          { x: -45, z: 760, w: 52, d: 26, h: 16, hasTower: false, hasHvac: true }
+        ].map((b) => ({ ...b, hp: 165, maxHp: 165, destroyed: false, smokeTimer: 0 }));
+
+        // Destructible Cylindrical Fuel Storage Silos (Trigger Secondary Chain Explosions!)
+        game.fuelTanks = [
+          { x: 285, z: -235, r: 16, h: 20 },
+          { x: 322, z: -235, r: 16, h: 20 },
+          { x: 304, z: -202, r: 14, h: 17 },
+          { x: -310, z: 180, r: 14, h: 18 },
+          { x: -840, z: 315, r: 18, h: 20 },
+          { x: -800, z: 315, r: 18, h: 20 },
+          { x: 695, z: 480, r: 16, h: 19 }
+        ].map((ft) => ({ ...ft, destroyed: false, smokeTimer: 0 }));
+
+        // Civilian Highway Vehicles (ROE — Do Not Engage!)
+        game.civilians = [
+          { x: -520, z: -6, vx: 34, vz: 0, heading: 0, w: 11, l: 19, h: 7 },
+          { x: 580, z: 6, vx: -32, vz: 0, heading: Math.PI, w: 11, l: 19, h: 7 },
+          { x: 6, z: -560, vx: 0, vz: 30, heading: Math.PI * 0.5, w: 11, l: 19, h: 7 },
+          { x: -6, z: 520, vx: 0, vz: -34, heading: -Math.PI * 0.5, w: 11, l: 19, h: 7 },
+          { x: -760, z: -380, vx: 0, vz: 28, heading: Math.PI * 0.5, w: 11, l: 19, h: 7 }
+        ];
+
+        // Walled Compound Courtyards (FOB + Villages + Distant Outposts)
+        game.compounds = [
+          { x: 0, z: 0, w: 180, d: 170, isFob: true },
+          { x: -222, z: -188, w: 128, d: 108, isFob: false },
+          { x: 278, z: -195, w: 138, d: 118, isFob: false },
+          { x: -242, z: 232, w: 120, d: 96, isFob: false },
+          { x: 232, z: 242, w: 116, d: 102, isFob: false },
+          { x: -660, z: -475, w: 165, d: 145, isFob: false },
+          { x: 670, z: -540, w: 155, d: 125, isFob: false },
+          { x: 635, z: 555, w: 150, d: 130, isFob: false }
+        ];
+
+        // Agricultural Farmland / Orchard Thermal Plots across the valley
+        game.farmlands = [
+          { x: -420, z: -310, w: 160, d: 110, rows: 8 },
+          { x: -450, z: 410, w: 180, d: 115, rows: 9 },
+          { x: 435, z: 320, w: 165, d: 120, rows: 8 },
+          { x: 185, z: -460, w: 150, d: 95, rows: 7 },
+          { x: 480, z: -180, w: 140, d: 120, rows: 7 },
+          { x: -240, z: -660, w: 185, d: 120, rows: 8 },
+          { x: 310, z: 720, w: 190, d: 115, rows: 8 }
+        ];
+
+        // Topographic Elevation Contours (Surrounding Mountains & Ridges)
+        game.contours = [
+          { x: -820, z: -780, rx: 240, rz: 160, rot: 0.4 },
+          { x: -820, z: -780, rx: 155, rz: 102, rot: 0.4 },
+          { x: 840, z: -720, rx: 250, rz: 175, rot: -0.5 },
+          { x: 840, z: -720, rx: 160, rz: 112, rot: -0.5 },
+          { x: 820, z: 780, rx: 230, rz: 155, rot: 0.3 },
+          { x: 820, z: 780, rx: 145, rz: 96, rot: 0.3 },
+          { x: -780, z: 790, rx: 220, rz: 150, rot: -0.35 },
+          { x: -460, z: -860, rx: 190, rz: 110, rot: 0.15 }
+        ];
+
+        // Long Winding Thermal River / Canal cutting across the entire theater
+        game.riverPts = [
+          { x: -340, z: -1120 }, { x: -160, z: -860 }, { x: -20, z: -620 },
+          { x: 115, z: -410 }, { x: 245, z: -210 }, { x: 410, z: -30 },
+          { x: 610, z: 160 }, { x: 860, z: 340 }, { x: 1140, z: 480 }
+        ];
+
+        // Regional Highway Network (±1150) + Secondary Ring Roads
+        game.roads = [
+          { x1: -1140, z1: 0, x2: 1140, z2: 0, w: 22 },
+          { x1: 0, z1: -1140, x2: 0, z2: 1140, w: 22 },
+          { x1: -920, z1: -780, x2: 920, z2: 780, w: 14 },
+          { x1: -760, z1: -560, x2: -760, z2: 640, w: 14 },
+          { x1: 640, z1: -620, x2: 640, z2: 640, w: 13 }
+        ];
+
+        // Roadside Streetlights along main highways
+        game.streetlights = [];
+        for (let d = -1020; d <= 1020; d += 85) {
+          if (Math.abs(d) < 105) continue;
+          game.streetlights.push({ x: d, z: 16 });
+          game.streetlights.push({ x: 16, z: d });
+        }
+
+        // Procedural thermal tree groves across the theater
+        game.trees = [];
+        for (let i = 0; i < 185; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const r = 130 + Math.random() * 920;
+          const tx = Math.cos(a) * r;
+          const tz = Math.sin(a) * r;
+          if (Math.abs(tx) < 32 || Math.abs(tz) < 32) continue;
+          if (tx < -680 && tx > -860 && tz > -20 && tz < 480) continue; // Keep airfield runway clear
+          game.trees.push({ x: tx, z: tz, r: 6 + Math.random() * 8, h: 10 + Math.random() * 11 });
+        }
+
+        // Dynamic Wind Field & High-Altitude 3D Cloud Layer
+        game.windAngle = 0.65; // radians
+        game.windSpeed = 16;   // knots
+        game.clouds = [];
+        for (let i = 0; i < 24; i++) {
+          const puffs = [];
+          const puffCount = 3 + Math.floor(Math.random() * 3);
+          for (let p = 0; p < puffCount; p++) {
+            puffs.push({
+              ox: (Math.random() - 0.5) * 95,
+              oy: (Math.random() - 0.5) * 18,
+              oz: (Math.random() - 0.5) * 75,
+              r: 42 + Math.random() * 48
+            });
+          }
+          game.clouds.push({
+            x: (Math.random() - 0.5) * 2300,
+            y: 270 + Math.random() * 160,
+            z: (Math.random() - 0.5) * 2300,
+            opacity: 0.14 + Math.random() * 0.14,
+            puffs
+          });
+        }
+      }
+
+      // =========================================================
+      // 4. 3D ORBITING CAMERA & GROUND RAYCAST (HIGH-ALT HEAVY AC-130)
+      // =========================================================
+      let camBasis = null;
+      let camFocal = 750;
+
+      function normalize(v) {
+        const l = Math.hypot(v.x, v.y, v.z) || 1;
+        return { x: v.x / l, y: v.y / l, z: v.z / l };
+      }
+      function cross(a, b) {
+        return { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x };
+      }
+
+      function updateCamera(dt) {
+        // Majestic, heavy high-altitude AC-130 pylon orbit
+        game.orbitAngle += dt * 0.052;
+        // Heavy stabilized optical zoom transition
+        game.zoomCurrent += (ZOOM_LEVELS[game.zoomIdx] - game.zoomCurrent) * Math.min(1, dt * 4.0);
+
+        // Heavy damped gimbal slew inertia (WASD)
+        const accel = (980 / game.zoomCurrent) * dt;
+        const fwdG = { x: -Math.cos(game.orbitAngle), z: -Math.sin(game.orbitAngle) };
+        const rightG = { x: -Math.sin(game.orbitAngle), z: Math.cos(game.orbitAngle) };
+        const manualPan =
+          game.keys['w'] || game.keys['arrowup'] ||
+          game.keys['s'] || game.keys['arrowdown'] ||
+          game.keys['a'] || game.keys['arrowleft'] ||
+          game.keys['d'] || game.keys['arrowright'];
+
+        if (game.keys['w'] || game.keys['arrowup']) { game.panVel.x += fwdG.x * accel; game.panVel.z += fwdG.z * accel; }
+        if (game.keys['s'] || game.keys['arrowdown']) { game.panVel.x -= fwdG.x * accel; game.panVel.z -= fwdG.z * accel; }
+        if (game.keys['d'] || game.keys['arrowright']) { game.panVel.x += rightG.x * accel; game.panVel.z += rightG.z * accel; }
+        if (game.keys['a'] || game.keys['arrowleft']) { game.panVel.x -= rightG.x * accel; game.panVel.z -= rightG.z * accel; }
+
+        if (manualPan || game.rightDragging) {
+          game.trackSquad = false;
+        } else if (game.trackSquad && game.running) {
+          game.pan.x += (game.friendly.x - game.pan.x) * Math.min(1, dt * 2.4);
+          game.pan.z += (game.friendly.z - game.pan.z) * Math.min(1, dt * 2.4);
+        }
+
+        game.panVel.x *= Math.pow(0.05, dt);
+        game.panVel.z *= Math.pow(0.05, dt);
+        game.pan.x = Math.max(-820, Math.min(820, game.pan.x + game.panVel.x * dt));
+        game.pan.z = Math.max(-820, Math.min(820, game.pan.z + game.panVel.z * dt));
+
+        // Gentle heavy-airframe atmospheric heave
+        const heaveY = Math.sin(game.elapsed * 0.34) * 18;
+        const pos = {
+          x: Math.cos(game.orbitAngle) * game.orbitRadius + game.pan.x * 0.22,
+          y: game.orbitAlt + heaveY,
+          z: Math.sin(game.orbitAngle) * game.orbitRadius + game.pan.z * 0.22
+        };
+        const target = { x: game.pan.x, y: 0, z: game.pan.z };
+        const forward = normalize({ x: target.x - pos.x, y: target.y - pos.y, z: target.z - pos.z });
+        const right = normalize(cross(forward, { x: 0, y: 1, z: 0 }));
+        const up = normalize(cross(right, forward));
+
+        camBasis = { pos, forward, right, up };
+        camFocal = Math.min(W, H) * 0.88 * game.zoomCurrent;
+      }
+
+      function worldToScreen(wx, wy, wz) {
+        const dx = wx - camBasis.pos.x;
+        const dy = wy - camBasis.pos.y;
+        const dz = wz - camBasis.pos.z;
+        const cz = dx * camBasis.forward.x + dy * camBasis.forward.y + dz * camBasis.forward.z;
+        if (cz <= 20) return null;
+        const cx = dx * camBasis.right.x + dy * camBasis.right.y + dz * camBasis.right.z;
+        const cy = dx * camBasis.up.x + dy * camBasis.up.y + dz * camBasis.up.z;
+        const s = camFocal / cz;
+        return { sx: W * 0.5 + cx * s, sy: H * 0.5 - cy * s, scale: s, depth: cz };
+      }
+
+      function screenToGround(sx, sy) {
+        const ndx = (sx - W * 0.5) / camFocal;
+        const ndy = -(sy - H * 0.5) / camFocal;
+        const dir = normalize({
+          x: camBasis.forward.x + camBasis.right.x * ndx + camBasis.up.x * ndy,
+          y: camBasis.forward.y + camBasis.right.y * ndx + camBasis.up.y * ndy,
+          z: camBasis.forward.z + camBasis.right.z * ndx + camBasis.up.z * ndy
+        });
+        if (dir.y >= -0.02) return { x: game.pan.x, z: game.pan.z };
+        const t = -camBasis.pos.y / dir.y;
+        return { x: camBasis.pos.x + dir.x * t, z: camBasis.pos.z + dir.z * t };
+      }
+
+      // =========================================================
+      // 5. COMBAT LOGIC, WAVES, GUIDED MISSILES & WRECKAGE
+      // =========================================================
+      const radioBanner = document.getElementById('radio-banner');
+      const killFeedEl = document.getElementById('kill-feed');
+
+      function setRadio(msg) { radioBanner.textContent = msg; }
+      function pushKillFeed(text, isWarn = false) {
+        const div = document.createElement('div');
+        div.className = `px-2.5 py-1 rounded text-[10px] font-bold border ${
+          isWarn ? 'bg-red-900/85 border-red-400 text-red-100' : 'bg-black/75 border-white/25 text-white'
+        }`;
+        div.textContent = text;
+        killFeedEl.prepend(div);
+        while (killFeedEl.children.length > 4) killFeedEl.lastChild.remove();
+        setTimeout(() => div.remove(), 3800);
+      }
+
+      function spawnSmoke(x, y, z, count, spread = 8, rise = 22) {
+        const wVx = Math.cos(game.windAngle || 0.65) * (game.windSpeed || 16) * 0.95;
+        const wVz = Math.sin(game.windAngle || 0.65) * (game.windSpeed || 16) * 0.95;
+        for (let i = 0; i < count; i++) {
+          game.smokeParticles.push({
+            x: x + (Math.random() - 0.5) * spread,
+            y: y + Math.random() * 6,
+            z: z + (Math.random() - 0.5) * spread,
+            vx: wVx + (Math.random() - 0.5) * 9,
+            vy: rise * (0.6 + Math.random() * 0.8),
+            vz: wVz + (Math.random() - 0.5) * 9,
+            size: 5 + Math.random() * 10,
+            age: 0,
+            maxAge: 1.4 + Math.random() * 1.4
+          });
+        }
+        if (game.smokeParticles.length > 260) {
+          game.smokeParticles.splice(0, game.smokeParticles.length - 260);
+        }
+      }
+
+      function spawnSparks(x, z, count, speed = 85) {
+        for (let i = 0; i < count; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const sp = speed * (0.4 + Math.random() * 0.8);
+          game.sparks.push({
+            x, y: 4, z,
+            vx: Math.cos(a) * sp,
+            vy: 45 + Math.random() * 85,
+            vz: Math.sin(a) * sp,
+            age: 0,
+            maxAge: 0.5 + Math.random() * 0.5
+          });
+        }
+      }
+
+      function spawnEnemy() {
+        const ang = Math.random() * Math.PI * 2;
+        const dist = 660 + Math.random() * 340;
+        const x = Math.cos(ang) * dist;
+        const z = Math.sin(ang) * dist;
+        const roll = Math.random();
+
+        if (game.wave >= 2 && roll < 0.14) {
+          game.enemies.push({
+            type: 'sam', x, z, heading: ang + Math.PI,
+            hp: 105, maxHp: 105, speed: 20, fireTimer: 6.5 + Math.random() * 3,
+            score: 260, label: 'SAM 防空雷達車', w: 18, l: 26, h: 11
+          });
+        } else if (roll < 0.27) {
+          game.enemies.push({
+            type: 'aaa', x, z, heading: ang + Math.PI,
+            hp: 95, maxHp: 95, speed: 18, fireTimer: 3.2 + Math.random() * 2,
+            score: 230, label: 'ZSU-23 高射砲車', w: 16, l: 24, h: 10
+          });
+        } else if (game.wave >= 2 && roll < 0.44) {
+          game.enemies.push({
+            type: 'tank', x, z, heading: ang + Math.PI,
+            hp: 210, maxHp: 210, speed: 22, fireTimer: 2.6,
+            score: 220, label: 'T-72 主戰坦克', w: 18, l: 28, h: 10
+          });
+        } else if (roll < 0.66) {
+          game.enemies.push({
+            type: 'vehicle', x, z, heading: ang + Math.PI,
+            hp: 75, maxHp: 75, speed: 38 + Math.min(18, game.wave * 2), fireTimer: 1.8,
+            score: 120, label: '武裝皮卡', w: 13, l: 22, h: 8
+          });
+        } else {
+          for (let i = 0; i < 3; i++) {
+            game.enemies.push({
+              type: 'infantry',
+              x: x + (Math.random() - 0.5) * 28,
+              z: z + (Math.random() - 0.5) * 28,
+              heading: ang + Math.PI,
+              hp: 24, maxHp: 24, speed: 13 + Math.random() * 4, fireTimer: 1.5,
+              score: 45, label: '敵方步兵', phase: Math.random() * 6
+            });
+          }
+        }
+      }
+
+      function toggleTargetLock() {
+        if (!game.running) return;
+        if (game.lockedTarget && game.enemies.includes(game.lockedTarget)) {
+          game.lockedTarget = null;
+          pushKillFeed('TARGET LOCK RELEASED');
+          return;
+        }
+        let best = null, bestDist = 110;
+        for (const e of game.enemies) {
+          const p = worldToScreen(e.x, 6, e.z);
+          if (!p) continue;
+          const d = Math.hypot(p.sx - game.mouse.x, p.sy - game.mouse.y);
+          if (d < bestDist) { bestDist = d; best = e; }
+        }
+        game.lockedTarget = best;
+        if (best) {
+          pushKillFeed(`LOCKED: ${best.label} (提前量計算中)`);
+        } else {
+          pushKillFeed('NO HOSTILE NEAR RETICLE', true);
+        }
+      }
+
+      function startWave(n) {
+        game.wave = n;
+        game.enemiesToSpawn = 5 + n * 3;
+        game.waveSpawnTimer = 0.6;
+        setRadio(`OVERLORD: 第 ${n} 波敵軍（含裝甲與高射砲）正逼近停機坪，授權自由開火！`);
+      }
+
+      function resupplyOrdnance(ratio = 0.4) {
+        const adds = [120, 22, 6, 2];
+        for (let i = 0; i < 4; i++) {
+          game.ammo[i] = Math.min(game.maxAmmo[i], game.ammo[i] + Math.round(adds[i] * (ratio / 0.4)));
+        }
+        game.flaresLeft = Math.min(game.maxFlares, game.flaresLeft + 3);
+        pushKillFeed('+ 空中彈藥補給完成 (ORDNANCE RESUPPLY)');
+      }
+
+      function spawnGroundSignalFlare(tx, tz, label = 'STRIKE HERE') {
+        game.groundFlares.push({
+          x: tx, z: tz, label,
+          age: 0, maxAge: 22, smokeTimer: 0, fulfilled: false
+        });
+        if (game.groundFlares.length > 4) game.groundFlares.shift();
+      }
+
+      function spawnAmbushNearSquad() {
+        const baseAng = game.friendly.heading + (Math.random() - 0.5) * 1.4;
+        const dist = 165 + Math.random() * 85;
+        const ax = Math.max(-960, Math.min(960, game.friendly.x + Math.cos(baseAng) * dist));
+        const az = Math.max(-960, Math.min(960, game.friendly.z + Math.sin(baseAng) * dist));
+
+        // Spawn infantry + technical or tank + occasional SAM
+        for (let i = 0; i < 4; i++) {
+          game.enemies.push({
+            type: 'infantry',
+            x: ax + (Math.random() - 0.5) * 34,
+            z: az + (Math.random() - 0.5) * 34,
+            heading: baseAng + Math.PI,
+            hp: 26, maxHp: 26, speed: 15 + Math.random() * 4, fireTimer: 1.4,
+            score: 45, label: '埋伏步兵', phase: Math.random() * 6
+          });
+        }
+        game.enemies.push({
+          type: game.wpIdx >= 1 && Math.random() < 0.45 ? 'tank' : 'vehicle',
+          x: ax + 24, z: az - 18, heading: baseAng + Math.PI,
+          hp: game.wpIdx >= 1 ? 180 : 75, maxHp: game.wpIdx >= 1 ? 180 : 75,
+          speed: 26, fireTimer: 2.0,
+          score: 160, label: game.wpIdx >= 1 ? '埋伏裝甲車' : '武裝皮卡',
+          w: 15, l: 24, h: 9
+        });
+        if (game.wpIdx >= 1 && Math.random() < 0.4) {
+          game.enemies.push({
+            type: 'sam', x: ax - 60, z: az + 50, heading: baseAng + Math.PI,
+            hp: 105, maxHp: 105, speed: 16, fireTimer: 6.0,
+            score: 260, label: 'SAM 防空雷達車', w: 18, l: 26, h: 11
+          });
+        }
+
+        // VIPER-1 throws a glowing Ground Signal Flare toward the ambush!
+        const fx = game.friendly.x + (ax - game.friendly.x) * 0.72;
+        const fz = game.friendly.z + (az - game.friendly.z) * 0.72;
+        spawnGroundSignalFlare(fx, fz, 'STRIKE FLARE');
+        game.squadState = 'AMBUSHED';
+        game.chatterText = '遭遇埋伏！已丟出信號彈請求轟炸！';
+        game.chatterTimer = 6.0;
+        setRadio('VIPER-1: 遭遇敵軍埋伏！已投擲標記信號彈，請求 SPOOKY-01 轟炸信號彈區域！');
+        pushKillFeed('⚠ VIPER-1 遭遇突襲 — 信號彈已標記目標', true);
+      }
+
+      const CAMP_CHATTER = [
+        '紮營休整：攤開地圖討論前進路線...',
+        '討論戰術：過河前請 AC-130 偵察橋頭',
+        '檢查裝備與彈藥，包紮輕傷回血中...',
+        '偵測周邊熱源訊號，維持警戒...',
+        '休整完畢，準備拔營繼續推進！'
+      ];
+
+      function toggleSquadCampOrder() {
+        if (!game.running || game.missionType !== 'advance') return;
+        if (game.squadState === 'AMBUSHED') {
+          setRadio('VIPER-1: 我們正在交火中，無法移動！請先清除埋伏敵軍！');
+          return;
+        }
+        game.forcedCamp = !game.forcedCamp;
+        if (game.forcedCamp) {
+          game.squadState = 'CAMPING';
+          game.campTimer = 999;
+          game.chatterText = '奉命原地紮營，休整並討論戰術...';
+          game.chatterTimer = 5.0;
+          setRadio('VIPER-1: 收到！原地架設帳篷紮營休整，隨時待命推進。');
+        } else {
+          game.squadState = 'MARCHING';
+          game.campTimer = 0;
+          game.chatterText = '收到拔營指令，恢復行軍推進！';
+          game.chatterTimer = 4.0;
+          setRadio('VIPER-1: 收到！拔營完畢，繼續向目標推進！');
+        }
+      }
+
+      function fireWeapon() {
+        const idx = game.weaponIdx;
+        const w = WEAPONS[idx];
+        if (game.weaponCd[idx] > 0 || game.overheated[idx]) return;
+        if (game.ammo[idx] <= 0) {
+          if (game.weaponCd[idx] <= 0) {
+            game.weaponCd[idx] = 0.35;
+            pushKillFeed(`⚠ ${w.name} 彈藥耗盡 (EMPTY)`, true);
+          }
+          return;
+        }
+
+        game.ammo[idx]--;
+        const pt = screenToGround(game.mouse.x, game.mouse.y);
+        const sx = (Math.random() - 0.5) * w.spread * 2;
+        const sz = (Math.random() - 0.5) * w.spread * 2;
+        // High-altitude ballistic windage drift on unguided shells
+        const windDrift = w.guided ? 0 : (game.windSpeed || 16) * w.tof * 0.42;
+        const wxDrift = Math.cos(game.windAngle || 0.65) * windDrift;
+        const wzDrift = Math.sin(game.windAngle || 0.65) * windDrift;
+
+        game.shells.push({
+          wpnIdx: idx,
+          guided: !!w.guided,
+          start: { x: camBasis.pos.x, y: camBasis.pos.y - 12, z: camBasis.pos.z },
+          x: camBasis.pos.x, y: camBasis.pos.y - 12, z: camBasis.pos.z,
+          tx: pt.x + sx + wxDrift, tz: pt.z + sz + wzDrift,
+          age: 0, tof: w.tof,
+          blast: w.blast, dmg: w.dmg, power: w.power
+        });
+
+        game.weaponCd[idx] = w.interval;
+        game.weaponHeat[idx] = Math.min(1, game.weaponHeat[idx] + w.heat);
+        if (game.weaponHeat[idx] >= 0.99 && idx < 2) {
+          game.overheated[idx] = true;
+          pushKillFeed(`${w.name} OVERHEAT!`, true);
+        }
+
+        game.shake = Math.min(24, game.shake + w.recoil);
+        sfx.playFire(idx);
+        if (w.guided) setRadio('SPOOKY-01: 地獄火飛彈發射 (RIFLE!)，維持準星雷射鎖定目標！');
+      }
+
+      function detonateShell(sh) {
+        game.explosions.push({
+          x: sh.tx, z: sh.tz, radius: sh.blast,
+          age: 0, maxAge: sh.wpnIdx >= 2 ? 1.45 : sh.wpnIdx === 1 ? 0.78 : 0.35,
+          power: sh.power
+        });
+
+        spawnSmoke(sh.tx, 2, sh.tz, sh.wpnIdx >= 2 ? 18 : sh.wpnIdx === 1 ? 8 : 2, sh.blast * 0.45, sh.wpnIdx >= 2 ? 32 : 18);
+        spawnSparks(sh.tx, sh.tz, sh.wpnIdx >= 2 ? 24 : sh.wpnIdx === 1 ? 10 : 4, sh.wpnIdx >= 2 ? 130 : 70);
+
+        if (sh.wpnIdx >= 1) {
+          game.craters.push({ x: sh.tx, z: sh.tz, r: sh.blast * 0.44 });
+          if (game.craters.length > 40) game.craters.shift();
+        }
+        if (sh.wpnIdx >= 2) {
+          game.shake = Math.min(28, game.shake + (sh.wpnIdx === 2 ? 15 : 10));
+          game.bloomAlpha = sh.wpnIdx === 2 ? 0.36 : 0.22;
+        }
+        sfx.playExplosion(sh.power);
+
+        // Check if strike hits near VIPER-1's Ground Signal Flare!
+        game.groundFlares.forEach((gf) => {
+          if (!gf.fulfilled && Math.hypot(gf.x - sh.tx, gf.z - sh.tz) <= sh.blast + 55) {
+            gf.fulfilled = true;
+            game.score += 250;
+            pushKillFeed('+250 信號彈火力支援精準命中！');
+            setRadio('VIPER-1: 命中信號彈標記區！火力壓制極佳 (Good effect on target!)');
+          }
+        });
+
+        let hits = 0;
+        for (let i = game.enemies.length - 1; i >= 0; i--) {
+          const e = game.enemies[i];
+          const d = Math.hypot(e.x - sh.tx, e.z - sh.tz);
+          if (d <= sh.blast + 12) {
+            const falloff = Math.max(0.35, 1 - d / (sh.blast + 16));
+            e.hp -= sh.dmg * falloff;
+            hits++;
+            if (e.hp <= 0) {
+              game.score += e.score;
+              game.kills++;
+              pushKillFeed(`+${e.score} ${e.label} DESTROYED`);
+              if (e.type !== 'infantry') {
+                game.wrecks.push({ x: e.x, z: e.z, heading: e.heading, w: e.w, l: e.l, h: e.h * 0.7, smokeTimer: 0, age: 0 });
+                if (game.wrecks.length > 16) game.wrecks.shift();
+              }
+              game.enemies.splice(i, 1);
+            }
+          }
+        }
+        if (hits >= 3) setRadio('VIPER-1: 漂亮！正面命中敵軍集群！(Good effect on target!)');
+
+        // 1. Fuel Silo Chain Explosions!
+        game.fuelTanks.forEach((ft) => {
+          if (!ft.destroyed && Math.hypot(ft.x - sh.tx, ft.z - sh.tz) <= sh.blast + ft.r + 12) {
+            ft.destroyed = true;
+            game.score += 300;
+            pushKillFeed('+300 儲油槽殉爆！(SECONDARY EXPLOSION!)');
+            setRadio('SPOOKY-01: 命中燃料儲油槽！偵測到劇烈二次連鎖殉爆！');
+            game.pendingExplosions.push({
+              delay: 0.32,
+              sh: { wpnIdx: 2, tx: ft.x, tz: ft.z, blast: 175, dmg: 320, power: 3.1 }
+            });
+          }
+        });
+
+        // 2. Destructible Buildings & NO-FIRE ZONE ROE Check
+        game.buildings.forEach((b) => {
+          if (b.destroyed) return;
+          const d = Math.hypot(b.x - sh.tx, b.z - sh.tz);
+          if (d <= sh.blast + Math.max(b.w, b.d) * 0.45) {
+            if (b.isNoFire) {
+              game.roeViolations++;
+              game.score = Math.max(0, game.score - 400);
+              pushKillFeed('⚠ ROE 違規！誤擊平民禁轟區 (-400)', true);
+              setRadio('OVERLORD: 警告！你擊中了禁轟區平民建築 (NO-FIRE ZONE)！確認目標再射擊！');
+            } else {
+              b.hp -= sh.dmg;
+              if (b.hp <= 0) {
+                b.destroyed = true;
+                b.h = 4;
+                spawnSmoke(b.x, 5, b.z, 12, b.w * 0.5, 22);
+                pushKillFeed('建築已坍塌 (STRUCTURE COLLAPSED)');
+              }
+            }
+          }
+        });
+
+        // 3. Civilian Vehicle ROE Check
+        for (let i = game.civilians.length - 1; i >= 0; i--) {
+          const cv = game.civilians[i];
+          if (Math.hypot(cv.x - sh.tx, cv.z - sh.tz) <= sh.blast + 12) {
+            game.roeViolations++;
+            game.score = Math.max(0, game.score - 400);
+            game.wrecks.push({ x: cv.x, z: cv.z, heading: cv.heading, w: cv.w, l: cv.l, h: 4, smokeTimer: 0, age: 0 });
+            game.civilians.splice(i, 1);
+            pushKillFeed('⚠ ROE 違規！誤擊平民車輛 (-400)', true);
+            setRadio('OVERLORD: 停火！你摧毀了平民車輛！請先放大確認目標特徵！');
+          }
+        }
+
+        // Friendly fire check
+        const df = Math.hypot(game.friendly.x - sh.tx, game.friendly.z - sh.tz);
+        if (df <= sh.blast + 10) {
+          const dmg = Math.round(sh.dmg * 0.22);
+          game.friendly.hp = Math.max(0, game.friendly.hp - dmg);
+          game.score = Math.max(0, game.score - 250);
+          pushKillFeed(`⚠ FRIENDLY FIRE (-${dmg}%)`, true);
+          setRadio('VIPER-1: 停火！你誤擊友軍小隊了！注意閃爍菱形 IR 標記！');
+        }
+      }
+
+      function deployFlares() {
+        if (game.flareCd > 0 || !game.running) return;
+        if (game.flaresLeft <= 0) {
+          pushKillFeed('⚠ 干擾彈已耗盡 (NO FLARES)', true);
+          return;
+        }
+        game.flaresLeft--;
+        game.flareCd = 4.8;
+        sfx.playFlare();
+        setRadio('SPOOKY-01: 釋放干擾彈 (DEPLOYING CHAFF & FLARES)！');
+        for (let i = 0; i < 14; i++) {
+          game.flares.push({
+            sx: W * 0.5 + (Math.random() - 0.5) * 200,
+            sy: H * 0.78 + (Math.random() - 0.5) * 35,
+            vx: (Math.random() - 0.5) * 340,
+            vy: -130 - Math.random() * 140,
+            age: 0, maxAge: 1.5 + Math.random() * 0.5
+          });
+        }
+        if (game.samMissiles.length > 0) {
+          game.samMissiles.forEach((m) => (m.spoofed = true));
+          game.score += 120;
+          pushKillFeed('+120 SAM MISSILE EVADED');
+        }
+      }
+
+      function endMission(reason, isVictory = false) {
+        game.running = false;
+        game.firing = false;
+        document.getElementById('modal-title').textContent = isVictory
+          ? 'MISSION ACCOMPLISHED // 護送成功'
+          : 'MISSION FAILED // 任務中止';
+        document.getElementById('modal-desc').textContent = reason;
+        document.getElementById('modal-stats').classList.remove('hidden');
+        document.getElementById('stat-final-score').textContent = game.score;
+        document.getElementById('stat-final-wave').textContent =
+          game.missionType === 'advance' ? `WP ${Math.min(game.wpIdx + 1, game.waypoints.length)}/${game.waypoints.length}` : `WAVE ${game.wave}`;
+        document.getElementById('stat-final-kills').textContent = game.kills;
+        document.getElementById('btn-start-mission').textContent = isVictory ? '再次執行任務 (PLAY AGAIN)' : '重新起飛執行任務 (RETRY)';
+        document.getElementById('briefing-modal').style.display = 'flex';
+      }
+
+      function startMission() {
+        sfx.init();
+        generateBattlefield();
+        game.running = true;
+        game.elapsed = 0;
+        game.score = 0;
+        game.kills = 0;
+        game.ammo = [...game.maxAmmo];
+        game.flaresLeft = game.maxFlares;
+        game.enemies = [];
+        game.wrecks = [];
+        game.shells = [];
+        game.tracers = [];
+        game.explosions = [];
+        game.smokeParticles = [];
+        game.sparks = [];
+        game.craters = [];
+        game.samMissiles = [];
+        game.flares = [];
+        game.groundFlares = [];
+        game.lockedTarget = null;
+        game.flakBursts = [];
+        game.aaaTracers = [];
+        game.pendingExplosions = [];
+        game.chopper = null;
+        game.roeViolations = 0;
+        game.weaponHeat = [0, 0, 0, 0];
+        game.weaponCd = [0, 0, 0, 0];
+        game.overheated = [false, false, false, false];
+        game.flareCd = 0;
+        game.zoomIdx = 0;
+        game.forcedCamp = false;
+        game.wpIdx = 0;
+        game.campTimer = 0;
+        game.ambushTimer = 10;
+
+        if (game.missionType === 'advance') {
+          game.friendly = { x: -700, z: 240, hp: 100, fireTimer: 0, heading: -0.35 };
+          game.squadState = 'MARCHING';
+          game.trackSquad = true;
+          game.pan = { x: -700, z: 240 };
+          game.chatterText = '從西方機場出發，向集結點 ALPHA 推進！';
+          game.chatterTimer = 5.5;
+          document.getElementById('btn-squad-order').classList.remove('hidden');
+          setRadio('VIPER-1: 小隊已自沙漠機場出發，目標東北方撤離點 LZ ALPHA，請求全程高空掩護！');
+        } else {
+          game.friendly = { x: 0, z: 0, hp: 100, fireTimer: 0, heading: 0 };
+          game.squadState = 'DEFENDING';
+          game.trackSquad = false;
+          game.pan = { x: 0, z: 0 };
+          game.chatterText = '';
+          game.chatterTimer = 0;
+          document.getElementById('btn-squad-order').classList.add('hidden');
+          startWave(1);
+        }
+        document.getElementById('briefing-modal').style.display = 'none';
+      }
+
+      // =========================================================
+      // 6. SIMULATION STEP + GROUND SQUAD AI
+      // =========================================================
+      function updateGroundSquad(dt) {
+        if (game.chatterTimer > 0) game.chatterTimer -= dt;
+
+        // Check nearby active threats within 260 units
+        let nearbyThreats = 0;
+        for (const e of game.enemies) {
+          if (Math.hypot(e.x - game.friendly.x, e.z - game.friendly.z) < 280) nearbyThreats++;
+        }
+
+        if (game.squadState === 'AMBUSHED') {
+          if (nearbyThreats === 0) {
+            game.squadState = game.forcedCamp ? 'CAMPING' : 'MARCHING';
+            game.chatterText = game.forcedCamp ? '威脅解除，繼續原地紮營休整。' : '埋伏已清除，繼續向目標推進！';
+            game.chatterTimer = 4.5;
+            setRadio('VIPER-1: 埋伏敵軍已肅清，感謝火力支援！小隊繼續推進！');
+          }
+          return;
+        }
+
+        if (nearbyThreats > 0 && game.squadState !== 'AMBUSHED') {
+          game.squadState = 'AMBUSHED';
+          // Find closest enemy to throw a signal flare near it
+          let nearest = game.enemies[0], minD = 9999;
+          for (const e of game.enemies) {
+            const d = Math.hypot(e.x - game.friendly.x, e.z - game.friendly.z);
+            if (d < minD) { minD = d; nearest = e; }
+          }
+          if (nearest) spawnGroundSignalFlare(nearest.x, nearest.z, 'STRIKE FLARE');
+          game.chatterText = '接敵交火！已丟出信號彈標記敵軍！';
+          game.chatterTimer = 5.0;
+          setRadio('VIPER-1: 接敵！已丟出信號彈標記敵軍位置，請求空中打擊！');
+          return;
+        }
+
+        if (game.squadState === 'CAMPING') {
+          // Rest, recover HP, and cycle tactical discussion chatter
+          game.friendly.hp = Math.min(100, game.friendly.hp + 2.4 * dt);
+          if (Math.random() < dt * 2.2) spawnSmoke(game.friendly.x, 3, game.friendly.z, 1, 3, 12);
+          if (game.chatterTimer <= 0) {
+            game.chatterText = CAMP_CHATTER[Math.floor(Math.random() * CAMP_CHATTER.length)];
+            game.chatterTimer = 3.8;
+          }
+          if (!game.forcedCamp) {
+            game.campTimer -= dt;
+            if (game.campTimer <= 0) {
+              game.squadState = 'MARCHING';
+              game.chatterText = '休整完畢，拔營繼續前進！';
+              game.chatterTimer = 4.0;
+              setRadio(`VIPER-1: 戰術討論完成，拔營前往下一個目標點！`);
+            }
+          }
+          return;
+        }
+
+        // MARCHING toward current waypoint
+        const wp = game.waypoints[game.wpIdx];
+        if (!wp) return;
+        const dx = wp.x - game.friendly.x;
+        const dz = wp.z - game.friendly.z;
+        const dist = Math.hypot(dx, dz);
+        game.friendly.heading = Math.atan2(dz, dx);
+
+        if (dist > 22) {
+          const marchSpeed = 24;
+          game.friendly.x += (dx / dist) * marchSpeed * dt;
+          game.friendly.z += (dz / dist) * marchSpeed * dt;
+
+          // Periodic Ambush trigger while marching
+          game.ambushTimer -= dt;
+          if (game.ambushTimer <= 0) {
+            game.ambushTimer = 17 + Math.random() * 8;
+            spawnAmbushNearSquad();
+          }
+        } else {
+          // Reached Waypoint!
+          if (wp.isFinal) {
+            if (!game.chopper) {
+              game.squadState = 'EXTRACTING';
+              game.chopper = {
+                phase: 'approach', // 'approach' | 'boarding' | 'depart'
+                x: wp.x + 420, y: 340, z: wp.z - 360,
+                tx: wp.x, tz: wp.z,
+                heading: Math.atan2(360, -420),
+                rotorAngle: 0,
+                timer: 0
+              };
+              game.chatterText = '抵達撤離點！黑鷹直升機正在進場降落！';
+              game.chatterTimer = 8.0;
+              setRadio('DUSTOFF-6: 黑鷹 UH-60 進場降落 LZ ALPHA，請 SPOOKY-01 維持高空警戒！');
+              pushKillFeed('🚁 UH-60 黑鷹直升機進場撤離中...');
+            }
+          } else {
+            game.wpIdx++;
+            game.squadState = 'CAMPING';
+            game.campTimer = wp.campDur;
+            game.score += 300;
+            resupplyOrdnance(0.45);
+            game.chatterText = `抵達 ${wp.name}，紮營討論戰術...`;
+            game.chatterTimer = 4.5;
+            setRadio(`VIPER-1: 已抵達 ${wp.name}，正在架設帳篷紮營休整與討論下階段路線！（AC-130 彈藥已補給）`);
+          }
+        }
+      }
+
+      function update(dt) {
+        game.elapsed += dt;
+        updateCamera(dt);
+
+        // Dynamic Wind Field & 3D Cloud Drift
+        game.windAngle = (game.windAngle || 0.65) + Math.sin(game.elapsed * 0.08) * 0.03 * dt;
+        game.windSpeed = 16 + Math.sin(game.elapsed * 0.14) * 6.5;
+        const cVx = Math.cos(game.windAngle) * game.windSpeed * 1.45;
+        const cVz = Math.sin(game.windAngle) * game.windSpeed * 1.45;
+        if (game.clouds) {
+          for (let i = 0; i < game.clouds.length; i++) {
+            const cl = game.clouds[i];
+            cl.x += cVx * dt;
+            cl.z += cVz * dt;
+            if (cl.x > 1350) cl.x = -1350;
+            if (cl.x < -1350) cl.x = 1350;
+            if (cl.z > 1350) cl.z = -1350;
+            if (cl.z < -1350) cl.z = 1350;
+          }
+        }
+
+        // Civilian Highway Traffic (always moving along main highways)
+        game.civilians.forEach((cv) => {
+          cv.x += cv.vx * dt;
+          cv.z += cv.vz * dt;
+          if (cv.x > 1080) cv.x = -1080;
+          if (cv.x < -1080) cv.x = 1080;
+          if (cv.z > 1080) cv.z = -1080;
+          if (cv.z < -1080) cv.z = 1080;
+        });
+
+        if (!game.running) return;
+
+        // Pending Secondary Chain Explosions (Fuel Silos)
+        for (let i = game.pendingExplosions.length - 1; i >= 0; i--) {
+          game.pendingExplosions[i].delay -= dt;
+          if (game.pendingExplosions[i].delay <= 0) {
+            const pe = game.pendingExplosions.splice(i, 1)[0];
+            detonateShell(pe.sh);
+          }
+        }
+
+        // Smoking collapsed buildings & destroyed fuel tanks
+        game.buildings.forEach((b) => {
+          if (b.destroyed) {
+            b.smokeTimer -= dt;
+            if (b.smokeTimer <= 0) { b.smokeTimer = 0.45; spawnSmoke(b.x, 4, b.z, 1, b.w * 0.35, 16); }
+          }
+        });
+        game.fuelTanks.forEach((ft) => {
+          if (ft.destroyed) {
+            ft.smokeTimer -= dt;
+            if (ft.smokeTimer <= 0) { ft.smokeTimer = 0.22; spawnSmoke(ft.x, 4, ft.z, 1, 8, 26); }
+          }
+        });
+
+        // 3D UH-60 Black Hawk Extraction Sequence
+        if (game.chopper) {
+          const ch = game.chopper;
+          ch.rotorAngle += dt * 22;
+          if (ch.phase === 'approach') {
+            ch.x += (ch.tx - ch.x) * Math.min(1, dt * 0.9);
+            ch.z += (ch.tz - ch.z) * Math.min(1, dt * 0.9);
+            ch.y += (8 - ch.y) * Math.min(1, dt * 0.85);
+            if (ch.y < 65 && Math.random() < 0.4) spawnSmoke(ch.x, 2, ch.z, 1, 22, 8);
+            if (Math.hypot(ch.tx - ch.x, ch.tz - ch.z) < 16 && ch.y < 14) {
+              ch.phase = 'boarding';
+              ch.timer = 3.2;
+              game.chatterText = '黑鷹已落地！VIPER-1 全員登機中...';
+              game.chatterTimer = 4.0;
+              setRadio('VIPER-1: 全員登機中！(VIPER-1 BOARDING UH-60!)');
+            }
+          } else if (ch.phase === 'boarding') {
+            ch.timer -= dt;
+            if (Math.random() < 0.35) spawnSmoke(ch.x, 2, ch.z, 1, 26, 6);
+            if (ch.timer <= 0) {
+              ch.phase = 'depart';
+              ch.timer = 4.0;
+              game.chatterText = '全員登機完畢！黑鷹升空撤離！';
+              game.chatterTimer = 4.0;
+              setRadio('DUSTOFF-6: VIPER-1 已上機，黑鷹起飛離場！感謝 SPOOKY-01 空中掩護！');
+            }
+          } else {
+            ch.timer -= dt;
+            ch.x += 120 * dt;
+            ch.z -= 110 * dt;
+            ch.y += 95 * dt;
+            game.friendly.x = ch.x;
+            game.friendly.z = ch.z;
+            if (ch.timer <= 0) {
+              game.score += 1000;
+              const roeNote = game.roeViolations === 0 ? '零 ROE 違規，完美執行交戰規則！' : `ROE 違規次數：${game.roeViolations} 次。`;
+              endMission(`黑鷹直升機已載著 VIPER-1 安全升空撤離！${roeNote}`, true);
+              return;
+            }
+          }
+        }
+
+        for (let i = 0; i < 4; i++) {
+          if (game.weaponCd[i] > 0) game.weaponCd[i] = Math.max(0, game.weaponCd[i] - dt);
+          if (game.weaponHeat[i] > 0) {
+            game.weaponHeat[i] = Math.max(0, game.weaponHeat[i] - WEAPONS[i].cool * dt);
+            if (game.weaponHeat[i] <= 0.15) game.overheated[i] = false;
+          }
+        }
+        if (game.flareCd > 0) game.flareCd = Math.max(0, game.flareCd - dt);
+        if (game.firing && WEAPONS[game.weaponIdx].auto) fireWeapon();
+
+        game.shake *= Math.pow(0.01, dt);
+        game.bloomAlpha *= Math.pow(0.025, dt);
+
+        // AAA Flak Bursts & Upward Tracers decay
+        for (let i = game.flakBursts.length - 1; i >= 0; i--) {
+          game.flakBursts[i].age += dt;
+          if (game.flakBursts[i].age >= game.flakBursts[i].maxAge) game.flakBursts.splice(i, 1);
+        }
+        for (let i = game.aaaTracers.length - 1; i >= 0; i--) {
+          game.aaaTracers[i].age += dt;
+          if (game.aaaTracers[i].age >= game.aaaTracers[i].maxAge) game.aaaTracers.splice(i, 1);
+        }
+
+        // Ground Signal Flares emit continuous thick thermal smoke columns
+        for (let i = game.groundFlares.length - 1; i >= 0; i--) {
+          const gf = game.groundFlares[i];
+          gf.age += dt;
+          gf.smokeTimer -= dt;
+          if (gf.smokeTimer <= 0) {
+            gf.smokeTimer = 0.16;
+            spawnSmoke(gf.x, 3, gf.z, 1, 4, 24);
+          }
+          if (gf.age >= gf.maxAge) game.groundFlares.splice(i, 1);
+        }
+
+        if (game.missionType === 'advance') {
+          if (!game.chopper) updateGroundSquad(dt);
+        } else {
+          // Classic FOB Defense Wave Spawning
+          if (game.enemiesToSpawn > 0) {
+            game.waveSpawnTimer -= dt;
+            if (game.waveSpawnTimer <= 0) {
+              spawnEnemy();
+              game.enemiesToSpawn--;
+              game.waveSpawnTimer = Math.max(0.7, 2.0 - game.wave * 0.14);
+            }
+          } else if (game.enemies.length === 0) {
+            game.score += 350;
+            pushKillFeed(`WAVE ${game.wave} CLEARED (+350)`);
+            game.friendly.hp = Math.min(100, game.friendly.hp + 18);
+            resupplyOrdnance(0.4);
+            startWave(game.wave + 1);
+          }
+        }
+
+        // Friendly VIPER-1 returning small-arms tracer fire
+        game.friendly.fireTimer -= dt;
+        if (game.friendly.fireTimer <= 0 && game.enemies.length > 0 && !game.chopper) {
+          let nearest = null, minD = 195;
+          for (const e of game.enemies) {
+            const d = Math.hypot(e.x - game.friendly.x, e.z - game.friendly.z);
+            if (d < minD) { minD = d; nearest = e; }
+          }
+          if (nearest) {
+            game.friendly.fireTimer = 0.55;
+            game.tracers.push({
+              x1: game.friendly.x + (Math.random() - 0.5) * 18,
+              z1: game.friendly.z + (Math.random() - 0.5) * 18,
+              x2: nearest.x, z2: nearest.z, age: 0, maxAge: 0.14
+            });
+            nearest.hp -= 5;
+          }
+        }
+
+        // Clear target lock if locked enemy is dead
+        if (game.lockedTarget && !game.enemies.includes(game.lockedTarget)) {
+          game.lockedTarget = null;
+        }
+
+        // Enemies AI (target current VIPER-1 position + track vx/vz for Lead Pip + AAA Flak!)
+        for (let i = game.enemies.length - 1; i >= 0; i--) {
+          const e = game.enemies[i];
+          if (e.hp <= 0) { game.enemies.splice(i, 1); continue; }
+          const dx = game.friendly.x - e.x;
+          const dz = game.friendly.z - e.z;
+          const dist = Math.hypot(dx, dz) || 1;
+          e.heading = Math.atan2(dz, dx);
+
+          const stopRange = e.type === 'sam' ? 280 : e.type === 'aaa' ? 320 : e.type === 'tank' ? 145 : e.type === 'vehicle' ? 105 : 65;
+          if (dist > stopRange) {
+            e.vx = (dx / dist) * e.speed;
+            e.vz = (dz / dist) * e.speed;
+            e.x += e.vx * dt;
+            e.z += e.vz * dt;
+          } else {
+            e.vx = 0;
+            e.vz = 0;
+            e.fireTimer -= dt;
+            if (e.fireTimer <= 0) {
+              if (e.type === 'sam') {
+                e.fireTimer = 9.2;
+                game.samMissiles.push({ x: e.x, y: 14, z: e.z, age: 0, maxAge: 4.2, spoofed: false });
+                setRadio('WARNING: 防空飛彈升空！立刻按 [SPACE] 釋放干擾彈！');
+              } else if (e.type === 'aaa') {
+                // Fire upward AAA flak barrage & mid-air flak bursts near AC-130 altitude!
+                e.fireTimer = 2.6 + Math.random() * 1.4;
+                const fx = camBasis.pos.x * 0.45 + game.pan.x * 0.55 + (Math.random() - 0.5) * 320;
+                const fy = 620 + Math.random() * 360;
+                const fz = camBasis.pos.z * 0.45 + game.pan.z * 0.55 + (Math.random() - 0.5) * 320;
+                game.aaaTracers.push({ x1: e.x, y1: 12, z1: e.z, x2: fx, y2: fy, z2: fz, age: 0, maxAge: 0.35 });
+                game.flakBursts.push({ x: fx, y: fy, z: fz, r: 28 + Math.random() * 22, age: 0, maxAge: 1.8 });
+                game.shake = Math.min(18, game.shake + 4.5);
+                sfx.playExplosion(0.65);
+              } else {
+                e.fireTimer = e.type === 'tank' ? 2.6 : e.type === 'vehicle' ? 1.8 : 2.1;
+                game.tracers.push({
+                  x1: e.x, z1: e.z,
+                  x2: game.friendly.x + (Math.random() - 0.5) * 20,
+                  z2: game.friendly.z + (Math.random() - 0.5) * 20,
+                  age: 0, maxAge: 0.18
+                });
+                game.friendly.hp = Math.max(0, game.friendly.hp - (e.type === 'tank' ? 7 : e.type === 'vehicle' ? 4 : 2));
+              }
+            }
+          }
+        }
+
+        if (game.friendly.hp <= 0) {
+          endMission('VIPER-1 特戰小隊全滅，中央停機坪失守。');
+          return;
+        }
+
+        // Burning wrecks emit rising thermal smoke
+        game.wrecks.forEach((w) => {
+          w.age += dt;
+          w.smokeTimer -= dt;
+          if (w.smokeTimer <= 0 && w.age < 26) {
+            w.smokeTimer = 0.28;
+            spawnSmoke(w.x, 5, w.z, 1, 5, 16);
+          }
+        });
+
+        // SAM Missiles
+        let threat = false;
+        for (let i = game.samMissiles.length - 1; i >= 0; i--) {
+          const m = game.samMissiles[i];
+          m.age += dt;
+          if (!m.spoofed) {
+            threat = true;
+            const prog = m.age / m.maxAge;
+            m.x += (camBasis.pos.x - m.x) * dt * (0.7 + prog * 1.4);
+            m.y += (camBasis.pos.y - m.y) * dt * (0.7 + prog * 1.4);
+            m.z += (camBasis.pos.z - m.z) * dt * (0.7 + prog * 1.4);
+            if (Math.random() < 0.45) spawnSmoke(m.x, m.y, m.z, 1, 2, 4);
+            if (m.age >= m.maxAge) {
+              game.samMissiles.splice(i, 1);
+              sfx.playExplosion(2.4);
+              endMission('AC-130U 遭 SAM 防空飛彈擊落！記得按 [SPACE] 釋放干擾彈或用 [4] 地獄火優先摧毀防空車。');
+              return;
+            }
+          } else {
+            m.y += 95 * dt; m.x += 170 * dt;
+            if (m.age > m.maxAge * 0.85) game.samMissiles.splice(i, 1);
+          }
+        }
+        document.getElementById('missile-warning').classList.toggle('hidden', !threat);
+        if (threat) {
+          game.alarmTimer -= dt;
+          if (game.alarmTimer <= 0) { sfx.playAlarm(); game.alarmTimer = 0.4; }
+        }
+
+        // Shells & Laser-Guided Hellfire Missiles
+        let hasGuided = false;
+        for (let i = game.shells.length - 1; i >= 0; i--) {
+          const sh = game.shells[i];
+          sh.age += dt;
+          if (sh.guided) {
+            hasGuided = true;
+            // Actively steer target to current mouse laser designator!
+            const laserPt = screenToGround(game.mouse.x, game.mouse.y);
+            sh.tx += (laserPt.x - sh.tx) * Math.min(1, dt * 6.5);
+            sh.tz += (laserPt.z - sh.tz) * Math.min(1, dt * 6.5);
+          }
+          const prog = Math.min(1, sh.age / sh.tof);
+          sh.x = sh.start.x + (sh.tx - sh.start.x) * prog;
+          sh.y = sh.start.y * (1 - prog);
+          sh.z = sh.start.z + (sh.tz - sh.start.z) * prog;
+
+          if (sh.guided && Math.random() < 0.65) {
+            spawnSmoke(sh.x, sh.y, sh.z, 1, 2, 3);
+          }
+          if (sh.age >= sh.tof) {
+            detonateShell(sh);
+            game.shells.splice(i, 1);
+          }
+        }
+        document.getElementById('hud-laser-tag').classList.toggle('hidden', !hasGuided && game.weaponIdx !== 3);
+
+        // FX particles
+        for (let i = game.explosions.length - 1; i >= 0; i--) {
+          game.explosions[i].age += dt;
+          if (game.explosions[i].age >= game.explosions[i].maxAge) game.explosions.splice(i, 1);
+        }
+        for (let i = game.tracers.length - 1; i >= 0; i--) {
+          game.tracers[i].age += dt;
+          if (game.tracers[i].age >= game.tracers[i].maxAge) game.tracers.splice(i, 1);
+        }
+        for (let i = game.smokeParticles.length - 1; i >= 0; i--) {
+          const s = game.smokeParticles[i];
+          s.age += dt;
+          s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+          s.size += 8 * dt;
+          if (s.age >= s.maxAge) game.smokeParticles.splice(i, 1);
+        }
+        for (let i = game.sparks.length - 1; i >= 0; i--) {
+          const sp = game.sparks[i];
+          sp.age += dt;
+          sp.x += sp.vx * dt; sp.y += sp.vy * dt; sp.z += sp.vz * dt;
+          sp.vy -= 180 * dt;
+          if (sp.y < 0 || sp.age >= sp.maxAge) game.sparks.splice(i, 1);
+        }
+        for (let i = game.flares.length - 1; i >= 0; i--) {
+          const f = game.flares[i];
+          f.age += dt;
+          f.sx += f.vx * dt; f.sy += f.vy * dt; f.vy += 260 * dt;
+          if (f.age >= f.maxAge) game.flares.splice(i, 1);
+        }
+      }
+
+      // =========================================================
+      // 7. HIGH-DETAIL FLIR RENDERER + TACTICAL RADAR
+      // =========================================================
+      function getPalette() {
+        const m = FLIR_MODES[game.flirIdx];
+        if (m === 'BHOT') {
+          return {
+            isDarkHot: true, bg: '#c6cbd0', grid: 'rgba(20,24,28,0.12)', road: 'rgba(85,92,100,0.48)',
+            lane: 'rgba(220,225,230,0.45)', bFill: 'rgba(148,154,162,0.88)', bRoof: 'rgba(165,172,180,0.92)',
+            bStroke: 'rgba(30,35,40,0.72)', tree: 'rgba(95,102,110,0.55)',
+            hot: '#0a0c0f', warm: '#383e46', hotGlow: 'rgba(15,18,22,0.45)',
+            smoke: 'rgba(40,45,52,', reticle: 'rgba(10,14,18,0.92)', crater: 'rgba(42,46,50,0.58)'
+          };
+        }
+        if (m === 'NVG') {
+          return {
+            isDarkHot: false, bg: '#06190d', grid: 'rgba(65,255,135,0.11)', road: 'rgba(26,90,48,0.42)',
+            lane: 'rgba(100,255,155,0.28)', bFill: 'rgba(14,54,28,0.86)', bRoof: 'rgba(22,74,40,0.92)',
+            bStroke: 'rgba(90,255,150,0.52)', tree: 'rgba(25,95,48,0.55)',
+            hot: '#c8ffda', warm: '#5ce68a', hotGlow: 'rgba(70,255,140,0.55)',
+            smoke: 'rgba(110,255,165,', reticle: 'rgba(135,255,180,0.94)', crater: 'rgba(2,12,6,0.7)'
+          };
+        }
+        return {
+          isDarkHot: false, bg: '#13161b', grid: 'rgba(255,255,255,0.065)', road: 'rgba(42,48,56,0.75)',
+          lane: 'rgba(120,130,145,0.3)', bFill: 'rgba(30,35,42,0.9)', bRoof: 'rgba(46,52,62,0.94)',
+          bStroke: 'rgba(180,190,205,0.38)', tree: 'rgba(55,64,74,0.55)',
+          hot: '#ffffff', warm: '#cbd5e1', hotGlow: 'rgba(255,255,255,0.62)',
+          smoke: 'rgba(225,232,240,', reticle: 'rgba(245,248,252,0.92)', crater: 'rgba(6,7,10,0.78)'
+        };
+      }
+
+      function draw3DBox(cx, cz, w, d, h, heading, fill, roofFill, stroke) {
+        const hw = w * 0.5, hd = d * 0.5;
+        const c = Math.cos(heading), s = Math.sin(heading);
+        const corners = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([lx, lz]) => ({
+          x: cx + lx * c - lz * s,
+          z: cz + lx * s + lz * c
+        }));
+        const base = corners.map((pt) => worldToScreen(pt.x, 0, pt.z));
+        const roof = corners.map((pt) => worldToScreen(pt.x, h, pt.z));
+        if (base.some((p) => !p) || roof.some((p) => !p)) return null;
+
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 0.9;
+        for (let i = 0; i < 4; i++) {
+          const n = (i + 1) % 4;
+          ctx.beginPath();
+          ctx.moveTo(base[i].sx, base[i].sy); ctx.lineTo(base[n].sx, base[n].sy);
+          ctx.lineTo(roof[n].sx, roof[n].sy); ctx.lineTo(roof[i].sx, roof[i].sy);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
+        ctx.fillStyle = roofFill;
+        ctx.beginPath();
+        ctx.moveTo(roof[0].sx, roof[0].sy);
+        for (let i = 1; i < 4; i++) ctx.lineTo(roof[i].sx, roof[i].sy);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        return roof;
+      }
+
+      function drawHelipad(pal) {
+        const center = worldToScreen(0, 0.5, 0);
+        if (!center) return;
+        const r = 34 * center.scale;
+        ctx.strokeStyle = pal.bStroke;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(center.sx, center.sy, r, r * 0.62, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = pal.bStroke;
+        ctx.font = `bold ${Math.max(10, Math.round(18 * center.scale))}px monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('H', center.sx, center.sy);
+      }
+
+      function render() {
+        const pal = getPalette();
+        ctx.save();
+        if (game.shake > 0.2) {
+          ctx.translate((Math.random() - 0.5) * game.shake, (Math.random() - 0.5) * game.shake);
+        }
+
+        ctx.fillStyle = pal.bg;
+        ctx.fillRect(-30, -30, W + 60, H + 60);
+
+        // 1. Subtle Tactical Grid (±1120 Theater)
+        ctx.strokeStyle = pal.grid;
+        ctx.lineWidth = 1;
+        for (let g = -1120; g <= 1120; g += 160) {
+          const a = worldToScreen(g, 0, -1120), b = worldToScreen(g, 0, 1120);
+          if (a && b) { ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke(); }
+          const c = worldToScreen(-1120, 0, g), d = worldToScreen(1120, 0, g);
+          if (c && d) { ctx.beginPath(); ctx.moveTo(c.sx, c.sy); ctx.lineTo(d.sx, d.sy); ctx.stroke(); }
+        }
+
+        // 2. Topographic Elevation Contours (Hills / Ridges)
+        ctx.strokeStyle = pal.grid;
+        ctx.lineWidth = 1.1;
+        game.contours.forEach((ct) => {
+          ctx.beginPath();
+          let started = false;
+          for (let i = 0; i <= 32; i++) {
+            const a = (i / 32) * Math.PI * 2;
+            const lx = Math.cos(a) * ct.rx;
+            const lz = Math.sin(a) * ct.rz;
+            const wx = ct.x + lx * Math.cos(ct.rot) - lz * Math.sin(ct.rot);
+            const wz = ct.z + lx * Math.sin(ct.rot) + lz * Math.cos(ct.rot);
+            const p = worldToScreen(wx, 0, wz);
+            if (!p) { started = false; continue; }
+            if (!started) { ctx.moveTo(p.sx, p.sy); started = true; }
+            else ctx.lineTo(p.sx, p.sy);
+          }
+          ctx.stroke();
+        });
+
+        // 3. Agricultural Farmland / Orchard Thermal Plots
+        game.farmlands.forEach((fm) => {
+          const hw = fm.w * 0.5, hd = fm.d * 0.5;
+          const c0 = worldToScreen(fm.x - hw, 0, fm.z - hd);
+          const c1 = worldToScreen(fm.x + hw, 0, fm.z - hd);
+          const c2 = worldToScreen(fm.x + hw, 0, fm.z + hd);
+          const c3 = worldToScreen(fm.x - hw, 0, fm.z + hd);
+          if (!c0 || !c1 || !c2 || !c3) return;
+          ctx.fillStyle = pal.isDarkHot ? 'rgba(110,118,125,0.22)' : 'rgba(255,255,255,0.03)';
+          ctx.strokeStyle = pal.grid;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(c0.sx, c0.sy); ctx.lineTo(c1.sx, c1.sy); ctx.lineTo(c2.sx, c2.sy); ctx.lineTo(c3.sx, c3.sy);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+
+          for (let r = 1; r < fm.rows; r++) {
+            const rz = fm.z - hd + (fm.d * r) / fm.rows;
+            const pA = worldToScreen(fm.x - hw, 0, rz);
+            const pB = worldToScreen(fm.x + hw, 0, rz);
+            if (pA && pB) { ctx.beginPath(); ctx.moveTo(pA.sx, pA.sy); ctx.lineTo(pB.sx, pB.sy); ctx.stroke(); }
+          }
+        });
+
+        // 3b. Western Desert Airfield Runway (x = -740, z = 20..440)
+        {
+          const rw0 = worldToScreen(-768, 0, 20), rw1 = worldToScreen(-712, 0, 20);
+          const rw2 = worldToScreen(-712, 0, 440), rw3 = worldToScreen(-768, 0, 440);
+          if (rw0 && rw1 && rw2 && rw3) {
+            ctx.fillStyle = pal.road;
+            ctx.strokeStyle = pal.bStroke;
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            ctx.moveTo(rw0.sx, rw0.sy); ctx.lineTo(rw1.sx, rw1.sy); ctx.lineTo(rw2.sx, rw2.sy); ctx.lineTo(rw3.sx, rw3.sy);
+            ctx.closePath(); ctx.fill(); ctx.stroke();
+
+            const cl1 = worldToScreen(-740, 0, 40), cl2 = worldToScreen(-740, 0, 420);
+            if (cl1 && cl2) {
+              ctx.strokeStyle = pal.lane;
+              ctx.setLineDash([10, 12]);
+              ctx.beginPath(); ctx.moveTo(cl1.sx, cl1.sy); ctx.lineTo(cl2.sx, cl2.sy); ctx.stroke();
+              ctx.setLineDash([]);
+            }
+          }
+        }
+
+        // 4. Winding Thermal River / Canal (Cold water signature)
+        if (game.riverPts.length > 1) {
+          const rScreen = game.riverPts.map((pt) => worldToScreen(pt.x, 0, pt.z)).filter(Boolean);
+          if (rScreen.length > 1) {
+            ctx.strokeStyle = pal.isDarkHot ? 'rgba(225,232,238,0.85)' : 'rgba(6,8,12,0.88)';
+            ctx.lineWidth = Math.max(9, 18 * game.zoomCurrent);
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            ctx.moveTo(rScreen[0].sx, rScreen[0].sy);
+            for (let i = 1; i < rScreen.length; i++) ctx.lineTo(rScreen[i].sx, rScreen[i].sy);
+            ctx.stroke();
+
+            ctx.strokeStyle = pal.bStroke;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+        }
+
+        // 5. Paved Highways + Dashed Centerlines
+        game.roads.forEach((r) => {
+          const p1 = worldToScreen(r.x1, 0, r.z1);
+          const p2 = worldToScreen(r.x2, 0, r.z2);
+          if (!p1 || !p2) return;
+          ctx.strokeStyle = pal.road;
+          ctx.lineWidth = Math.max(3.5, r.w * 0.35 * game.zoomCurrent);
+          ctx.beginPath(); ctx.moveTo(p1.sx, p1.sy); ctx.lineTo(p2.sx, p2.sy); ctx.stroke();
+
+          ctx.strokeStyle = pal.lane;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([7, 9]);
+          ctx.beginPath(); ctx.moveTo(p1.sx, p1.sy); ctx.lineTo(p2.sx, p2.sy); ctx.stroke();
+          ctx.setLineDash([]);
+        });
+
+        // 6. Concrete Bridges where Highways cross River
+        draw3DBox(440, 0, 62, 28, 4, 0, pal.bFill, pal.bRoof, pal.bStroke);
+        draw3DBox(0, -590, 28, 62, 4, 0, pal.bFill, pal.bRoof, pal.bStroke);
+
+        // 7. Compound Perimeter Walls & Central FOB Concrete Apron
+        game.compounds.forEach((cp) => {
+          const hw = cp.w * 0.5, hd = cp.d * 0.5;
+          const pts = [
+            worldToScreen(cp.x - hw, 0, cp.z - hd),
+            worldToScreen(cp.x + hw, 0, cp.z - hd),
+            worldToScreen(cp.x + hw, 0, cp.z + hd),
+            worldToScreen(cp.x - hw, 0, cp.z + hd)
+          ];
+          if (pts.some((p) => !p)) return;
+          if (cp.isFob) {
+            ctx.fillStyle = pal.isDarkHot ? 'rgba(135,142,150,0.48)' : 'rgba(32,37,45,0.62)';
+            ctx.beginPath();
+            ctx.moveTo(pts[0].sx, pts[0].sy); ctx.lineTo(pts[1].sx, pts[1].sy);
+            ctx.lineTo(pts[2].sx, pts[2].sy); ctx.lineTo(pts[3].sx, pts[3].sy);
+            ctx.closePath(); ctx.fill();
+          }
+          ctx.strokeStyle = pal.bStroke;
+          ctx.lineWidth = cp.isFob ? 2.0 : 1.2;
+          ctx.beginPath();
+          ctx.moveTo(pts[0].sx, pts[0].sy); ctx.lineTo(pts[1].sx, pts[1].sy);
+          ctx.lineTo(pts[2].sx, pts[2].sy); ctx.lineTo(pts[3].sx, pts[3].sy);
+          ctx.closePath(); ctx.stroke();
+
+          // FOB Corner Guard Watchtowers & Perimeter Beacons
+          if (cp.isFob) {
+            [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].forEach(([ox, oz]) => {
+              draw3DBox(cp.x + ox, cp.z + oz, 12, 12, 14, 0, pal.bFill, pal.bRoof, pal.bStroke);
+            });
+          }
+        });
+
+        drawHelipad(pal);
+
+        // 8. Roadside Streetlight Thermal Dots
+        ctx.fillStyle = pal.warm;
+        game.streetlights.forEach((sl) => {
+          const p = worldToScreen(sl.x, 7, sl.z);
+          if (!p) return;
+          ctx.fillRect(p.sx - 1, p.sy - 1, 2, 2);
+        });
+
+        // Craters
+        game.craters.forEach((c) => {
+          const p = worldToScreen(c.x, 0, c.z);
+          if (!p) return;
+          ctx.fillStyle = pal.crater;
+          ctx.beginPath();
+          ctx.ellipse(p.sx, p.sy, c.r * p.scale, c.r * p.scale * 0.62, 0, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // Thermal Trees / Foliage
+        game.trees.forEach((t) => {
+          const p = worldToScreen(t.x, t.h * 0.5, t.z);
+          if (!p) return;
+          ctx.fillStyle = pal.tree;
+          ctx.beginPath();
+          ctx.arc(p.sx, p.sy, Math.max(1.8, t.r * p.scale), 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // 9. Cylindrical Fuel Storage Silos (Explosive Secondary Targets!)
+        game.fuelTanks.forEach((ft) => {
+          const base = worldToScreen(ft.x, 0, ft.z);
+          if (!base) return;
+          if (ft.destroyed) {
+            const r = ft.r * base.scale * 1.1;
+            ctx.fillStyle = pal.crater;
+            ctx.beginPath();
+            ctx.ellipse(base.sx, base.sy, r, r * 0.65, 0, 0, Math.PI * 2);
+            ctx.fill();
+            return;
+          }
+          const top = worldToScreen(ft.x, ft.h, ft.z);
+          if (!top) return;
+          const r = ft.r * top.scale;
+          ctx.fillStyle = pal.bFill;
+          ctx.strokeStyle = pal.bStroke;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.ellipse(base.sx, base.sy, r, r * 0.65, 0, 0, Math.PI * 2);
+          ctx.fill(); ctx.stroke();
+          ctx.fillStyle = pal.bRoof;
+          ctx.beginPath();
+          ctx.ellipse(top.sx, top.sy, r, r * 0.65, 0, 0, Math.PI * 2);
+          ctx.fill(); ctx.stroke();
+          if (game.zoomCurrent >= 2.2) {
+            ctx.fillStyle = '#fbbf24';
+            ctx.font = '8px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('FUEL', top.sx, top.sy - r - 4);
+          }
+        });
+
+        // 10. 3D Buildings (Destructible + NO-FIRE ZONE ROE Markers)
+        game.buildings.forEach((b) => {
+          if (b.destroyed) {
+            draw3DBox(b.x, b.z, b.w, b.d, 4, 0, pal.crater, pal.crater, pal.bStroke);
+            return;
+          }
+          draw3DBox(b.x, b.z, b.w, b.d, b.h, 0, pal.bFill, pal.bRoof, pal.bStroke);
+          if (b.hasHvac) {
+            draw3DBox(b.x + b.w * 0.2, b.z - b.d * 0.15, 7, 6, b.h + 4, 0, pal.bFill, pal.warm, pal.bStroke);
+          }
+          if (b.hasTower) {
+            const p1 = worldToScreen(b.x, b.h, b.z);
+            const p2 = worldToScreen(b.x, b.h + 26, b.z);
+            if (p1 && p2) {
+              ctx.strokeStyle = pal.bStroke;
+              ctx.lineWidth = 1.2;
+              ctx.beginPath(); ctx.moveTo(p1.sx, p1.sy); ctx.lineTo(p2.sx, p2.sy); ctx.stroke();
+              if (Math.sin(game.elapsed * 5 + b.x) > 0.3) {
+                ctx.fillStyle = pal.hot;
+                ctx.beginPath(); ctx.arc(p2.sx, p2.sy, 2.2, 0, Math.PI * 2); ctx.fill();
+              }
+            }
+          }
+          if (b.isNoFire) {
+            const np = worldToScreen(b.x, b.h + 4, b.z);
+            if (np) {
+              ctx.save();
+              ctx.strokeStyle = '#38bdf8';
+              ctx.lineWidth = 1;
+              ctx.setLineDash([4, 3]);
+              ctx.strokeRect(np.sx - 18, np.sy - 14, 36, 28);
+              ctx.setLineDash([]);
+              ctx.fillStyle = '#7dd3fc';
+              ctx.font = 'bold 8.5px monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText('NO-FIRE', np.sx, np.sy - 18);
+              ctx.restore();
+            }
+          }
+        });
+
+        // 11. Civilian Highway Vehicles (ROE — Zoom in to verify!)
+        game.civilians.forEach((cv) => {
+          draw3DBox(cv.x, cv.z, cv.l, cv.w, cv.h, cv.heading, pal.bRoof, pal.warm, pal.bStroke);
+          if (game.zoomCurrent >= 2.2) {
+            const cp = worldToScreen(cv.x, cv.h + 4, cv.z);
+            if (cp) {
+              ctx.fillStyle = '#7dd3fc';
+              ctx.font = 'bold 8.5px monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText('[CIV]', cp.sx, cp.sy - 10);
+            }
+          }
+        });
+
+        // Burning Vehicle Wrecks
+        game.wrecks.forEach((w) => {
+          draw3DBox(w.x, w.z, w.l, w.w, w.h, w.heading, pal.crater, pal.warm, pal.bStroke);
+        });
+
+        // Mission Advance Route & Extraction LZ ALPHA
+        if (game.missionType === 'advance') {
+          ctx.save();
+          ctx.strokeStyle = pal.reticle;
+          ctx.globalAlpha = 0.42;
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([6, 8]);
+          ctx.beginPath();
+          const startP = worldToScreen(game.friendly.x, 2, game.friendly.z);
+          if (startP) {
+            ctx.moveTo(startP.sx, startP.sy);
+            for (let wi = game.wpIdx; wi < game.waypoints.length; wi++) {
+              const wp = game.waypoints[wi];
+              const wpP = worldToScreen(wp.x, 2, wp.z);
+              if (wpP) ctx.lineTo(wpP.sx, wpP.sy);
+            }
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+
+          // Draw Remaining Waypoints & Final Extraction LZ
+          for (let wi = game.wpIdx; wi < game.waypoints.length; wi++) {
+            const wp = game.waypoints[wi];
+            const wpP = worldToScreen(wp.x, 3, wp.z);
+            if (!wpP) continue;
+            ctx.globalAlpha = wp.isFinal ? 0.9 : 0.65;
+            const r = (wp.isFinal ? 28 : 18) * wpP.scale;
+            ctx.beginPath();
+            ctx.ellipse(wpP.sx, wpP.sy, Math.max(8, r), Math.max(5, r * 0.62), 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.fillStyle = pal.reticle;
+            ctx.font = 'bold 9px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(wp.isFinal ? 'LZ ALPHA [EXTRACTION]' : `CAMP WP-${wi + 1}`, wpP.sx, wpP.sy - Math.max(12, r * 0.75));
+          }
+          ctx.restore();
+        }
+
+        // Ground Signal Flares thrown by VIPER-1 (Smoking Strike Callout)
+        game.groundFlares.forEach((gf) => {
+          const p = worldToScreen(gf.x, 3, gf.z);
+          if (!p) return;
+          const pulse = 0.65 + Math.sin(game.elapsed * 14) * 0.35;
+          ctx.fillStyle = pal.hot;
+          ctx.shadowColor = pal.hotGlow;
+          ctx.shadowBlur = 18 * pulse;
+          ctx.beginPath();
+          ctx.arc(p.sx, p.sy, Math.max(3.5, 5.5 * p.scale * pulse), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.shadowBlur = 0;
+
+          ctx.strokeStyle = gf.fulfilled ? '#34d399' : '#f59e0b';
+          ctx.lineWidth = 1.4;
+          const b = 15;
+          ctx.strokeRect(p.sx - b, p.sy - b, b * 2, b * 2);
+          ctx.fillStyle = gf.fulfilled ? '#34d399' : '#fde68a';
+          ctx.font = 'bold 9px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(gf.fulfilled ? 'STRIKE CONFIRMED' : `[${gf.label}]`, p.sx, p.sy - 20);
+        });
+
+        // Friendly VIPER-1 Squad + Camp (Tents & Campfire) + Blinking IR Strobe + Chatter
+        const fp = worldToScreen(game.friendly.x, 4, game.friendly.z);
+        if (fp) {
+          const isCamping = game.squadState === 'CAMPING';
+          if (isCamping) {
+            // Draw 2 small 3D Tactical Tents & Warm Glowing Campfire
+            draw3DBox(game.friendly.x - 22, game.friendly.z - 14, 15, 10, 8, 0.3, pal.bFill, pal.bRoof, pal.bStroke);
+            draw3DBox(game.friendly.x + 22, game.friendly.z - 12, 15, 10, 8, -0.4, pal.bFill, pal.bRoof, pal.bStroke);
+            const firePulse = 0.8 + Math.sin(game.elapsed * 11) * 0.25;
+            ctx.fillStyle = pal.hot;
+            ctx.shadowColor = pal.hotGlow;
+            ctx.shadowBlur = 16 * firePulse;
+            ctx.beginPath();
+            ctx.arc(fp.sx, fp.sy, Math.max(3.5, 5.2 * fp.scale * firePulse), 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+          }
+
+          const strobe = Math.sin(game.elapsed * 9.5) > 0;
+          game.friendlySquadOffsets.forEach((o, idx) => {
+            let ox = o.dx, oz = o.dz;
+            if (isCamping) {
+              // Soldiers gathered in a circle around the campfire discussing tactics
+              const ca = (idx / 4) * Math.PI * 2 + Math.sin(game.elapsed * 0.8 + idx) * 0.12;
+              ox = Math.cos(ca) * 11;
+              oz = Math.sin(ca) * 11;
+            }
+            const bob = game.squadState === 'MARCHING' ? Math.abs(Math.sin(game.elapsed * 8 + idx * 1.5)) * 1.6 : 0;
+            const sp = worldToScreen(game.friendly.x + ox, 3 + bob, game.friendly.z + oz);
+            if (!sp) return;
+            ctx.fillStyle = pal.hot;
+            ctx.beginPath(); ctx.arc(sp.sx, sp.sy, Math.max(2.2, 3.2 * sp.scale), 0, Math.PI * 2); ctx.fill();
+          });
+
+          ctx.strokeStyle = pal.hot;
+          ctx.lineWidth = 1.6;
+          const sz = 14;
+          ctx.beginPath();
+          ctx.moveTo(fp.sx, fp.sy - sz); ctx.lineTo(fp.sx + sz, fp.sy);
+          ctx.lineTo(fp.sx, fp.sy + sz); ctx.lineTo(fp.sx - sz, fp.sy);
+          ctx.closePath(); ctx.stroke();
+          if (strobe) {
+            ctx.fillStyle = pal.hot;
+            ctx.beginPath(); ctx.arc(fp.sx, fp.sy, 4.5, 0, Math.PI * 2); ctx.fill();
+          }
+          ctx.fillStyle = pal.reticle;
+          ctx.font = 'bold 10px monospace';
+          ctx.textAlign = 'center';
+          const tag = isCamping ? 'VIPER-1 [紮營討論戰術]' : game.squadState === 'AMBUSHED' ? 'VIPER-1 [遭遇埋伏!]' : 'VIPER-1 [FRIENDLY]';
+          ctx.fillText(tag, fp.sx, fp.sy - 20);
+
+          if (game.chatterTimer > 0 && game.chatterText) {
+            ctx.font = '10px monospace';
+            const tw = ctx.measureText(game.chatterText).width + 14;
+            ctx.fillStyle = 'rgba(5, 8, 12, 0.78)';
+            ctx.fillRect(fp.sx - tw * 0.5, fp.sy - 46, tw, 18);
+            ctx.strokeStyle = pal.reticle;
+            ctx.lineWidth = 0.8;
+            ctx.strokeRect(fp.sx - tw * 0.5, fp.sy - 46, tw, 18);
+            ctx.fillStyle = pal.reticle;
+            ctx.fillText(game.chatterText, fp.sx, fp.sy - 34);
+          }
+        }
+
+        // Ground Small-Arms Tracer Fire
+        game.tracers.forEach((tr) => {
+          const p1 = worldToScreen(tr.x1, 4, tr.z1);
+          const p2 = worldToScreen(tr.x2, 4, tr.z2);
+          if (!p1 || !p2) return;
+          ctx.strokeStyle = pal.hot;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath(); ctx.moveTo(p1.sx, p1.sy); ctx.lineTo(p2.sx, p2.sy); ctx.stroke();
+        });
+
+        // Hostile 3D Vehicles, Tanks, SAMs & Infantry
+        game.enemies.forEach((e) => {
+          if (e.type === 'infantry') {
+            const bob = Math.abs(Math.sin(game.elapsed * 7 + e.phase)) * 1.5;
+            const p = worldToScreen(e.x, 3 + bob, e.z);
+            if (!p) return;
+            ctx.fillStyle = pal.hot;
+            ctx.shadowColor = pal.hotGlow;
+            ctx.shadowBlur = 8;
+            ctx.beginPath(); ctx.arc(p.sx, p.sy, Math.max(2.5, 3.6 * p.scale), 0, Math.PI * 2); ctx.fill();
+            ctx.shadowBlur = 0;
+          } else {
+            // Oriented 3D Vehicle Hull + Hot Engine Core
+            draw3DBox(e.x, e.z, e.l, e.w, e.h, e.heading, pal.warm, pal.hot, pal.bStroke);
+            const ep = worldToScreen(e.x + Math.cos(e.heading) * (e.l * 0.25), e.h + 1, e.z + Math.sin(e.heading) * (e.l * 0.25));
+            if (ep) {
+              ctx.fillStyle = pal.hot;
+              ctx.shadowColor = pal.hotGlow;
+              ctx.shadowBlur = 12;
+              ctx.beginPath(); ctx.arc(ep.sx, ep.sy, Math.max(3, 4.5 * ep.scale), 0, Math.PI * 2); ctx.fill();
+              ctx.shadowBlur = 0;
+            }
+            if (e.type === 'tank' || e.type === 'sam' || e.type === 'aaa') {
+              const p = worldToScreen(e.x, e.h + 4, e.z);
+              if (p) {
+                const isAirDef = e.type === 'sam' || e.type === 'aaa';
+                ctx.strokeStyle = isAirDef ? '#ef4444' : pal.reticle;
+                ctx.lineWidth = 1.2;
+                ctx.strokeRect(p.sx - 13, p.sy - 13, 26, 26);
+                ctx.fillStyle = isAirDef ? '#fca5a5' : pal.reticle;
+                ctx.font = 'bold 9px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText(e.type === 'sam' ? 'SAM' : e.type === 'aaa' ? 'AAA' : 'ARMOR', p.sx, p.sy - 17);
+              }
+            }
+          }
+        });
+
+        // Target Lock Box & Ballistic Lead Pip (compensates for enemy velocity, weapon TOF, and live wind!)
+        if (game.lockedTarget && game.enemies.includes(game.lockedTarget)) {
+          const lt = game.lockedTarget;
+          const lp = worldToScreen(lt.x, 8, lt.z);
+          if (lp) {
+            ctx.save();
+            ctx.strokeStyle = '#34d399';
+            ctx.fillStyle = '#34d399';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(lp.sx - 18, lp.sy - 18, 36, 36);
+            ctx.font = 'bold 9px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('LOCKED', lp.sx, lp.sy + 28);
+
+            // Calculate exact aim point for current weapon (Target Future Pos - Wind Drift)
+            const w = WEAPONS[game.weaponIdx];
+            const windDrift = w.guided ? 0 : (game.windSpeed || 16) * w.tof * 0.42;
+            const aimX = lt.x + (lt.vx || 0) * w.tof - Math.cos(game.windAngle || 0.65) * windDrift;
+            const aimZ = lt.z + (lt.vz || 0) * w.tof - Math.sin(game.windAngle || 0.65) * windDrift;
+            const pipP = worldToScreen(aimX, 4, aimZ);
+            if (pipP) {
+              ctx.setLineDash([4, 4]);
+              ctx.beginPath();
+              ctx.moveTo(lp.sx, lp.sy);
+              ctx.lineTo(pipP.sx, pipP.sy);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.beginPath();
+              ctx.arc(pipP.sx, pipP.sy, 8, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.arc(pipP.sx, pipP.sy, 2, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillText('LEAD', pipP.sx, pipP.sy - 12);
+            }
+            ctx.restore();
+          }
+        }
+
+        // 3D UH-60 Black Hawk Extraction Helicopter
+        if (game.chopper) {
+          const ch = game.chopper;
+          const cp = worldToScreen(ch.x, ch.y, ch.z);
+          if (cp) {
+            // Fuselage & Tail Boom
+            const fwdX = Math.cos(ch.heading), fwdZ = Math.sin(ch.heading);
+            const nose = worldToScreen(ch.x + fwdX * 22, ch.y, ch.z + fwdZ * 22);
+            const tail = worldToScreen(ch.x - fwdX * 34, ch.y + 4, ch.z - fwdZ * 34);
+            if (nose && tail) {
+              ctx.strokeStyle = pal.hot;
+              ctx.lineWidth = Math.max(3, 8 * cp.scale);
+              ctx.lineCap = 'round';
+              ctx.beginPath(); ctx.moveTo(nose.sx, nose.sy); ctx.lineTo(cp.sx, cp.sy); ctx.stroke();
+              ctx.lineWidth = Math.max(1.5, 3.2 * cp.scale);
+              ctx.beginPath(); ctx.moveTo(cp.sx, cp.sy); ctx.lineTo(tail.sx, tail.sy); ctx.stroke();
+            }
+            // Hot Twin Turbine Exhaust Glow
+            ctx.fillStyle = pal.hot;
+            ctx.shadowColor = pal.hotGlow;
+            ctx.shadowBlur = 14;
+            ctx.beginPath(); ctx.arc(cp.sx, cp.sy, Math.max(3, 6 * cp.scale), 0, Math.PI * 2); ctx.fill();
+            ctx.shadowBlur = 0;
+
+            // Spinning 4-Blade Main Rotor
+            ctx.strokeStyle = pal.reticle;
+            ctx.lineWidth = 1.4;
+            for (let b = 0; b < 4; b++) {
+              const ra = ch.rotorAngle + (b * Math.PI) / 2;
+              const tip = worldToScreen(ch.x + Math.cos(ra) * 32, ch.y + 6, ch.z + Math.sin(ra) * 32);
+              if (tip) {
+                ctx.beginPath(); ctx.moveTo(cp.sx, cp.sy); ctx.lineTo(tip.sx, tip.sy); ctx.stroke();
+              }
+            }
+            ctx.fillStyle = '#34d399';
+            ctx.font = 'bold 9.5px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('UH-60 BLACK HAWK [DUSTOFF-6]', cp.sx, cp.sy - 22);
+          }
+        }
+
+        // Volumetric Thermal Smoke Plumes
+        game.smokeParticles.forEach((s) => {
+          const p = worldToScreen(s.x, s.y, s.z);
+          if (!p) return;
+          const a = Math.max(0, (1 - s.age / s.maxAge) * 0.42);
+          ctx.fillStyle = `${pal.smoke}${a.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(p.sx, p.sy, s.size * p.scale, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // Shrapnel Sparks
+        game.sparks.forEach((sp) => {
+          const p = worldToScreen(sp.x, sp.y, sp.z);
+          if (!p) return;
+          ctx.fillStyle = pal.hot;
+          ctx.fillRect(p.sx - 1, p.sy - 1, 2.2, 2.2);
+        });
+
+        // AAA Upward Flak Tracers & Mid-Air Flak Burst Clouds
+        game.aaaTracers.forEach((tr) => {
+          const p1 = worldToScreen(tr.x1, tr.y1, tr.z1);
+          const p2 = worldToScreen(tr.x2, tr.y2, tr.z2);
+          if (!p1 || !p2) return;
+          const a = Math.max(0, 1 - tr.age / tr.maxAge);
+          ctx.strokeStyle = `rgba(255, 220, 140, ${a.toFixed(2)})`;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath(); ctx.moveTo(p1.sx, p1.sy); ctx.lineTo(p2.sx, p2.sy); ctx.stroke();
+        });
+        game.flakBursts.forEach((fb) => {
+          const p = worldToScreen(fb.x, fb.y, fb.z);
+          if (!p) return;
+          const t = fb.age / fb.maxAge;
+          const rad = fb.r * p.scale * (0.4 + t * 1.1);
+          const a = Math.max(0, 1 - t);
+          if (t < 0.22) {
+            ctx.fillStyle = pal.hot;
+            ctx.beginPath(); ctx.arc(p.sx, p.sy, rad * 0.55, 0, Math.PI * 2); ctx.fill();
+          }
+          ctx.fillStyle = pal.isDarkHot ? `rgba(220,225,230,${(a * 0.55).toFixed(2)})` : `rgba(18,20,24,${(a * 0.72).toFixed(2)})`;
+          ctx.beginPath(); ctx.arc(p.sx, p.sy, rad, 0, Math.PI * 2); ctx.fill();
+        });
+
+        // Incoming SAM Missiles
+        game.samMissiles.forEach((m) => {
+          const p = worldToScreen(m.x, m.y, m.z);
+          if (!p) return;
+          ctx.fillStyle = '#ffffff';
+          ctx.shadowColor = '#ef4444';
+          ctx.shadowBlur = 20;
+          ctx.beginPath(); ctx.arc(p.sx, p.sy, Math.max(4.5, 11 * p.scale), 0, Math.PI * 2); ctx.fill();
+          ctx.shadowBlur = 0;
+        });
+
+        // Active Shells & Guided Missiles (with 3D Ballistic Tracer Streaks)
+        game.shells.forEach((sh) => {
+          const prog = Math.min(1, sh.age / sh.tof);
+          const tailProg = Math.max(0, prog - (sh.wpnIdx === 0 ? 0.08 : 0.055));
+          const tailX = sh.start.x + (sh.tx - sh.start.x) * tailProg;
+          const tailY = sh.start.y * (1 - tailProg);
+          const tailZ = sh.start.z + (sh.tz - sh.start.z) * tailProg;
+
+          const sp = worldToScreen(sh.x, sh.y, sh.z);
+          const tpTail = worldToScreen(tailX, tailY, tailZ);
+          if (sp) {
+            if (tpTail) {
+              ctx.strokeStyle = pal.hot;
+              ctx.lineWidth = sh.guided ? 3.2 : sh.wpnIdx === 2 ? 2.6 : sh.wpnIdx === 1 ? 2.0 : 1.5;
+              ctx.beginPath();
+              ctx.moveTo(tpTail.sx, tpTail.sy);
+              ctx.lineTo(sp.sx, sp.sy);
+              ctx.stroke();
+            }
+            ctx.fillStyle = pal.hot;
+            ctx.shadowColor = pal.hotGlow;
+            ctx.shadowBlur = sh.guided ? 16 : 8;
+            ctx.beginPath();
+            ctx.arc(sp.sx, sp.sy, sh.guided ? 4.8 : sh.wpnIdx === 2 ? 3.8 : 2.1, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+          }
+          if (sh.wpnIdx >= 1) {
+            const tp = worldToScreen(sh.tx, 1, sh.tz);
+            if (tp) {
+              const rem = Math.max(0, sh.tof - sh.age);
+              ctx.strokeStyle = pal.reticle;
+              ctx.lineWidth = 1;
+              ctx.setLineDash([3, 3]);
+              ctx.beginPath();
+              ctx.arc(tp.sx, tp.sy, Math.max(7, (rem / sh.tof) * 34), 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.fillStyle = pal.reticle;
+              ctx.font = '9px monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText(`${rem.toFixed(1)}s`, tp.sx, tp.sy - 12);
+            }
+          }
+        });
+
+        // Thermal Explosions
+        game.explosions.forEach((ex) => {
+          const p = worldToScreen(ex.x, 4, ex.z);
+          if (!p) return;
+          const t = ex.age / ex.maxAge;
+          const r = ex.radius * p.scale * (0.35 + t * 0.95);
+          const a = Math.max(0, 1 - t);
+          const grad = ctx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, r);
+          grad.addColorStop(0, pal.isDarkHot ? `rgba(8,10,12,${a})` : `rgba(255,255,255,${a})`);
+          grad.addColorStop(0.55, pal.hotGlow);
+          grad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath(); ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2); ctx.fill();
+
+          if (ex.power > 0.9) {
+            ctx.strokeStyle = pal.isDarkHot ? `rgba(10,12,15,${a * 0.8})` : `rgba(255,255,255,${a * 0.8})`;
+            ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.arc(p.sx, p.sy, r * 1.18, 0, Math.PI * 2); ctx.stroke();
+          }
+        });
+
+        // High-Altitude 3D Drifting Cloud Layer (Real 3D Parallax above Battlefield)
+        if (game.clouds) {
+          game.clouds.forEach((cl) => {
+            cl.puffs.forEach((pf) => {
+              const p = worldToScreen(cl.x + pf.ox, cl.y + pf.oy, cl.z + pf.oz);
+              if (!p) return;
+              const r = pf.r * p.scale;
+              if (r < 6 || p.sx + r < -40 || p.sx - r > W + 40 || p.sy + r < -40 || p.sy - r > H + 40) return;
+              const grad = ctx.createRadialGradient(p.sx, p.sy, r * 0.1, p.sx, p.sy, r);
+              const colBase = pal.isDarkHot
+                ? 'rgba(235, 240, 246,'
+                : FLIR_MODES[game.flirIdx] === 'NVG'
+                  ? 'rgba(130, 235, 165,'
+                  : 'rgba(150, 162, 178,';
+              grad.addColorStop(0, `${colBase}${(cl.opacity * 1.15).toFixed(3)})`);
+              grad.addColorStop(0.55, `${colBase}${(cl.opacity * 0.55).toFixed(3)})`);
+              grad.addColorStop(1, `${colBase}0)`);
+              ctx.fillStyle = grad;
+              ctx.beginPath();
+              ctx.ellipse(p.sx, p.sy, r * 1.25, r * 0.78, 0, 0, Math.PI * 2);
+              ctx.fill();
+            });
+          });
+        }
+
+        // Flares
+        game.flares.forEach((f) => {
+          const a = Math.max(0, 1 - f.age / f.maxAge);
+          ctx.fillStyle = `rgba(255,255,255,${a})`;
+          ctx.shadowColor = '#ffffff';
+          ctx.shadowBlur = 16;
+          ctx.beginPath(); ctx.arc(f.sx, f.sy, 5 * a + 2, 0, Math.PI * 2); ctx.fill();
+          ctx.shadowBlur = 0;
+        });
+
+        // FLIR Sensor Exposure Bloom Flash
+        if (game.bloomAlpha > 0.01) {
+          ctx.fillStyle = pal.isDarkHot ? `rgba(0,0,0,${game.bloomAlpha})` : `rgba(255,255,255,${game.bloomAlpha})`;
+          ctx.fillRect(0, 0, W, H);
+        }
+
+        // Weapon Reticle
+        drawReticle(game.mouse.x, game.mouse.y, pal);
+        ctx.restore();
+
+        // Aircraft-Mounted Military Avionics HUD (IAS/ALT Tapes, Bank Arc, Pitch Ladder, Gimbal, Wind, NFOV)
+        drawAircraftAvionicsHUD(pal);
+
+        // Tactical Minimap Radar
+        renderRadar();
+      }
+
+      function drawAircraftAvionicsHUD(pal) {
+        ctx.save();
+        ctx.strokeStyle = pal.reticle;
+        ctx.fillStyle = pal.reticle;
+        ctx.lineWidth = 1.1;
+
+        const isCompact = W < 640;
+        const ias = 215 + Math.sin(game.elapsed * 0.5) * 2.2;
+        const alt = 22500 + Math.cos(game.elapsed * 0.35) * 38;
+        const bankDeg = -28 + Math.sin(game.elapsed * 0.6) * 1.6 + (game.shake > 2 ? (Math.random() - 0.5) * 1.8 : 0);
+        const bankRad = (bankDeg * Math.PI) / 180;
+
+        // 1. Subtle Next-Zoom NFOV Corner Brackets (when not at max zoom)
+        if (game.zoomIdx < ZOOM_LEVELS.length - 1) {
+          const bw = W * 0.24;
+          const bh = H * 0.24;
+          const cx = W * 0.5, cy = H * 0.5;
+          const leg = 16;
+          ctx.save();
+          ctx.globalAlpha = 0.34;
+          ctx.beginPath();
+          // TL
+          ctx.moveTo(cx - bw, cy - bh + leg); ctx.lineTo(cx - bw, cy - bh); ctx.lineTo(cx - bw + leg, cy - bh);
+          // TR
+          ctx.moveTo(cx + bw - leg, cy - bh); ctx.lineTo(cx + bw, cy - bh); ctx.lineTo(cx + bw, cy - bh + leg);
+          // BL
+          ctx.moveTo(cx - bw, cy + bh - leg); ctx.lineTo(cx - bw, cy + bh); ctx.lineTo(cx - bw + leg, cy + bh);
+          // BR
+          ctx.moveTo(cx + bw - leg, cy + bh); ctx.lineTo(cx + bw, cy + bh); ctx.lineTo(cx + bw, cy + bh - leg);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 2. Central Subtle Artificial Horizon & Pitch Ladder (tilted by AC-130 28° L bank)
+        ctx.save();
+        ctx.translate(W * 0.5, H * 0.5);
+        ctx.rotate(bankRad * 0.35);
+        ctx.globalAlpha = 0.22;
+        ctx.lineWidth = 1;
+        [-60, 0, 60].forEach((py, idx) => {
+          const half = idx === 1 ? 110 : 54;
+          const gap = idx === 1 ? 42 : 24;
+          if (idx === 2) ctx.setLineDash([5, 5]); else ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.moveTo(-half, py); ctx.lineTo(-gap, py);
+          ctx.moveTo(gap, py); ctx.lineTo(half, py);
+          // End ticks
+          const tickDir = idx === 2 ? -6 : 6;
+          ctx.moveTo(-half, py); ctx.lineTo(-half, py + tickDir);
+          ctx.moveTo(half, py); ctx.lineTo(half, py + tickDir);
+          ctx.stroke();
+        });
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // 3. Bank Angle Scale Arc (Pylon Turn Roll Indicator)
+        if (!isCompact) {
+          const arcCx = W * 0.5;
+          const arcCy = H * 0.5 - Math.min(H * 0.31, 210);
+          const arcR = 110;
+          ctx.save();
+          ctx.globalAlpha = 0.55;
+          ctx.beginPath();
+          ctx.arc(arcCx, arcCy + arcR, arcR, -Math.PI * 0.72, -Math.PI * 0.28);
+          ctx.stroke();
+
+          // Bank ticks at -45, -30, -20, -10, 0, 10, 20, 30, 45
+          [-45, -30, -20, -10, 0, 10, 20, 30, 45].forEach((deg) => {
+            const a = -Math.PI * 0.5 + (deg * Math.PI) / 180;
+            const len = deg % 30 === 0 ? 8 : 5;
+            const x1 = arcCx + Math.cos(a) * arcR;
+            const y1 = arcCy + arcR + Math.sin(a) * arcR;
+            const x2 = arcCx + Math.cos(a) * (arcR + len);
+            const y2 = arcCy + arcR + Math.sin(a) * (arcR + len);
+            ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+          });
+
+          // Live Bank Caret Pointer
+          const ptrA = -Math.PI * 0.5 + bankRad;
+          const px = arcCx + Math.cos(ptrA) * (arcR - 2);
+          const py = arcCy + arcR + Math.sin(ptrA) * (arcR - 2);
+          ctx.fillStyle = pal.reticle;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(px + Math.cos(ptrA + 2.6) * 7, py + Math.sin(ptrA + 2.6) * 7);
+          ctx.lineTo(px + Math.cos(ptrA - 2.6) * 7, py + Math.sin(ptrA - 2.6) * 7);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // 4. Left Airspeed Tape (IAS) & Right Altitude Tape (ALT)
+        if (!isCompact) {
+          const tapeTop = Math.max(135, H * 0.24);
+          const tapeH = Math.min(250, H * 0.42);
+          const tapeMid = tapeTop + tapeH * 0.5;
+
+          // --- LEFT: AIRSPEED TAPE (IAS) ---
+          const lx = 58;
+          ctx.save();
+          ctx.globalAlpha = 0.72;
+          ctx.beginPath();
+          ctx.moveTo(lx, tapeTop); ctx.lineTo(lx, tapeTop + tapeH);
+          ctx.stroke();
+
+          ctx.font = '10px monospace';
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          const pxPerKt = 3.2;
+          const minKt = Math.floor((ias - tapeH / (2 * pxPerKt)) / 5) * 5;
+          const maxKt = Math.ceil((ias + tapeH / (2 * pxPerKt)) / 5) * 5;
+          for (let k = minKt; k <= maxKt; k += 5) {
+            const y = tapeMid - (k - ias) * pxPerKt;
+            if (y < tapeTop || y > tapeTop + tapeH) continue;
+            const major = k % 20 === 0;
+            ctx.beginPath();
+            ctx.moveTo(lx, y); ctx.lineTo(lx - (major ? 9 : 5), y);
+            ctx.stroke();
+            if (major && Math.abs(y - tapeMid) > 14) {
+              ctx.fillText(String(k), lx - 12, y);
+            }
+          }
+          // Digital IAS Box
+          ctx.fillStyle = 'rgba(5, 8, 10, 0.78)';
+          ctx.fillRect(lx - 46, tapeMid - 11, 42, 22);
+          ctx.strokeRect(lx - 46, tapeMid - 11, 42, 22);
+          ctx.fillStyle = pal.reticle;
+          ctx.font = 'bold 11px monospace';
+          ctx.fillText(String(Math.round(ias)), lx - 8, tapeMid);
+
+          ctx.font = '9px monospace';
+          ctx.textAlign = 'left';
+          ctx.fillText('IAS KT', lx - 44, tapeTop - 10);
+          ctx.fillText('M 0.34', lx - 44, tapeTop + tapeH + 13);
+          ctx.fillText('GS 228', lx - 44, tapeTop + tapeH + 25);
+          ctx.restore();
+
+          // --- RIGHT: ALTITUDE TAPE (ALT) ---
+          const rx = W - 58;
+          ctx.save();
+          ctx.globalAlpha = 0.72;
+          ctx.beginPath();
+          ctx.moveTo(rx, tapeTop); ctx.lineTo(rx, tapeTop + tapeH);
+          ctx.stroke();
+
+          ctx.font = '10px monospace';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          const pxPer100Ft = 14;
+          const minAlt = Math.floor((alt - (tapeH / (2 * pxPer100Ft)) * 100) / 100) * 100;
+          const maxAlt = Math.ceil((alt + (tapeH / (2 * pxPer100Ft)) * 100) / 100) * 100;
+          for (let a = minAlt; a <= maxAlt; a += 100) {
+            const y = tapeMid - ((a - alt) / 100) * pxPer100Ft;
+            if (y < tapeTop || y > tapeTop + tapeH) continue;
+            const major = a % 500 === 0;
+            ctx.beginPath();
+            ctx.moveTo(rx, y); ctx.lineTo(rx + (major ? 9 : 5), y);
+            ctx.stroke();
+            if (major && Math.abs(y - tapeMid) > 14) {
+              ctx.fillText((a / 1000).toFixed(1), rx + 12, y);
+            }
+          }
+          // Digital ALT Box
+          ctx.fillStyle = 'rgba(5, 8, 10, 0.78)';
+          ctx.fillRect(rx + 4, tapeMid - 11, 48, 22);
+          ctx.strokeRect(rx + 4, tapeMid - 11, 48, 22);
+          ctx.fillStyle = pal.reticle;
+          ctx.font = 'bold 11px monospace';
+          ctx.fillText(String(Math.round(alt)), rx + 8, tapeMid);
+
+          ctx.font = '9px monospace';
+          ctx.fillText('ALT FT', rx + 4, tapeTop - 10);
+          ctx.fillText(`R ${Math.round(alt - 270)}`, rx + 4, tapeTop + tapeH + 13);
+          ctx.fillText('VSI +00', rx + 4, tapeTop + tapeH + 25);
+          ctx.restore();
+        }
+
+        // 5. Sensor Gimbal Footprint + Wind Vector + Master Arm + Live UTC Zulu Clock
+        if (!isCompact) {
+          const gx = 52;
+          const gy = H - 142;
+          ctx.save();
+          ctx.globalAlpha = 0.78;
+          // Mini Aircraft Silhouette & Sensor Cone
+          ctx.beginPath();
+          ctx.arc(gx, gy, 24, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Fuselage icon (nose up)
+          ctx.beginPath();
+          ctx.moveTo(gx, gy - 11); ctx.lineTo(gx, gy + 11);
+          ctx.moveTo(gx - 12, gy - 1); ctx.lineTo(gx + 12, gy - 1);
+          ctx.moveTo(gx - 5, gy + 9); ctx.lineTo(gx + 5, gy + 9);
+          ctx.stroke();
+
+          // Left-wing FLIR sensor FOV cone
+          const azOffset = ((game.mouse.x / W) - 0.5) * 0.55;
+          const coneAngle = Math.PI + azOffset;
+          ctx.fillStyle = pal.isDarkHot ? 'rgba(15,18,22,0.22)' : 'rgba(255,255,255,0.22)';
+          ctx.beginPath();
+          ctx.moveTo(gx, gy);
+          ctx.arc(gx, gy, 23, coneAngle - 0.22, coneAngle + 0.22);
+          ctx.closePath();
+          ctx.fill();
+
+          // Telemetry block beside gimbal (with live dynamic Wind Bearing & Speed)
+          const now = new Date();
+          const zulu = `${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')}:${String(now.getUTCSeconds()).padStart(2, '0')}Z`;
+          const windDeg = (Math.round(((game.windAngle || 0.65) * 180) / Math.PI) % 360 + 360) % 360;
+          const windKt = Math.round(game.windSpeed || 16);
+          ctx.fillStyle = pal.reticle;
+          ctx.font = '9px monospace';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          ctx.fillText(`MASTER ARM: ${game.running ? 'ON' : 'SAFE'}`, gx + 32, gy - 24);
+          ctx.fillText(`LSR CODE: 1688`, gx + 32, gy - 12);
+          ctx.fillText(`WIND ${String(windDeg).padStart(3, '0')}°/${windKt}KT`, gx + 32, gy);
+          ctx.fillText(`UTC ${zulu}`, gx + 32, gy + 12);
+
+          // Live Wind Direction Vector Arrow (relative to current camera heading)
+          const wx = gx + 126, wy = gy + 4;
+          const relWindAng = (game.windAngle || 0.65) - game.orbitAngle - Math.PI * 0.5;
+          const ax = wx + Math.cos(relWindAng) * 9;
+          const ay = wy + Math.sin(relWindAng) * 9;
+          ctx.beginPath();
+          ctx.moveTo(wx - Math.cos(relWindAng) * 8, wy - Math.sin(relWindAng) * 8);
+          ctx.lineTo(ax, ay);
+          ctx.lineTo(ax + Math.cos(relWindAng + 2.55) * 5, ay + Math.sin(relWindAng + 2.55) * 5);
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(ax + Math.cos(relWindAng - 2.55) * 5, ay + Math.sin(relWindAng - 2.55) * 5);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      function drawReticle(mx, my, pal) {
+        ctx.strokeStyle = pal.reticle;
+        ctx.fillStyle = pal.reticle;
+        ctx.lineWidth = 1.4;
+
+        if (game.weaponIdx === 0) {
+          const g = 8, len = 26;
+          ctx.beginPath();
+          ctx.moveTo(mx - len, my); ctx.lineTo(mx - g, my);
+          ctx.moveTo(mx + g, my); ctx.lineTo(mx + len, my);
+          ctx.moveTo(mx, my - len); ctx.lineTo(mx, my - g);
+          ctx.moveTo(mx, my + g); ctx.lineTo(mx, my + len);
+          ctx.stroke();
+          ctx.fillRect(mx - 1, my - 1, 2, 2);
+        } else if (game.weaponIdx === 1) {
+          const b = 28;
+          ctx.beginPath();
+          ctx.moveTo(mx - b, my - 11); ctx.lineTo(mx - b, my + 11);
+          ctx.moveTo(mx + b, my - 11); ctx.lineTo(mx + b, my + 11);
+          ctx.moveTo(mx - 44, my); ctx.lineTo(mx - 12, my);
+          ctx.moveTo(mx + 12, my); ctx.lineTo(mx + 44, my);
+          ctx.moveTo(mx, my - 36); ctx.lineTo(mx, my - 12);
+          ctx.moveTo(mx, my + 12); ctx.lineTo(mx, my + 36);
+          ctx.stroke();
+        } else if (game.weaponIdx === 2) {
+          const s = 46, c = 14;
+          ctx.beginPath();
+          ctx.moveTo(mx - s, my - s + c); ctx.lineTo(mx - s, my - s); ctx.lineTo(mx - s + c, my - s);
+          ctx.moveTo(mx + s - c, my - s); ctx.lineTo(mx + s, my - s); ctx.lineTo(mx + s, my - s + c);
+          ctx.moveTo(mx - s, my + s - c); ctx.lineTo(mx - s, my + s); ctx.lineTo(mx - s + c, my + s);
+          ctx.moveTo(mx + s - c, my + s); ctx.lineTo(mx + s, my + s); ctx.lineTo(mx + s, my + s - c);
+          ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(mx - 9, my); ctx.lineTo(mx + 9, my); ctx.moveTo(mx, my - 9); ctx.lineTo(mx, my + 9); ctx.stroke();
+        } else {
+          // AGM-114 Laser Designator Diamond + Pulsing Dot
+          const r = 24;
+          ctx.beginPath();
+          ctx.moveTo(mx, my - r); ctx.lineTo(mx + r, my);
+          ctx.lineTo(mx, my + r); ctx.lineTo(mx - r, my);
+          ctx.closePath(); ctx.stroke();
+          ctx.beginPath(); ctx.arc(mx, my, 3.2, 0, Math.PI * 2); ctx.fill();
+        }
+
+        // Live Ballistic Range & Depression Telemetry beside Reticle
+        const gp = screenToGround(mx, my);
+        const slantM = Math.round(Math.hypot(gp.x - camBasis.pos.x, camBasis.pos.y, gp.z - camBasis.pos.z) * 6.2);
+        const depDeg = Math.round((Math.atan2(camBasis.pos.y, Math.hypot(gp.x - camBasis.pos.x, gp.z - camBasis.pos.z)) * 180) / Math.PI);
+
+        ctx.font = '9.5px monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(
+          game.weaponIdx === 3 ? 'LSR GUIDED' : `TOF ${WEAPONS[game.weaponIdx].tof.toFixed(1)}s`,
+          mx + 20,
+          my + 20
+        );
+        ctx.fillText(`RNG ${(slantM / 1000).toFixed(2)}KM`, mx + 20, my + 31);
+        ctx.fillText(`DEP -${depDeg}°`, mx + 20, my + 42);
+      }
+
+      function renderRadar() {
+        if (!rCtx) return;
+        const S = 112, mid = 56, scale = 50 / 1080;
+        rCtx.clearRect(0, 0, S, S);
+        rCtx.fillStyle = 'rgba(5, 8, 10, 0.85)';
+        rCtx.fillRect(0, 0, S, S);
+
+        // Radar rings
+        rCtx.strokeStyle = 'rgba(255,255,255,0.16)';
+        rCtx.lineWidth = 1;
+        [18, 36, 52].forEach((rad) => {
+          rCtx.beginPath(); rCtx.arc(mid, mid, rad, 0, Math.PI * 2); rCtx.stroke();
+        });
+
+        // Current FLIR Camera FOV Footprint Box on Radar
+        const camRx = mid + game.pan.x * scale;
+        const camRy = mid + game.pan.z * scale;
+        const fovBox = Math.max(5, 34 / game.zoomCurrent);
+        rCtx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+        rCtx.strokeRect(camRx - fovBox * 0.5, camRy - fovBox * 0.5, fovBox, fovBox);
+
+        // Friendly Squad VIPER-1 live position on radar
+        const frx = mid + game.friendly.x * scale;
+        const fry = mid + game.friendly.z * scale;
+        rCtx.fillStyle = '#34d399';
+        rCtx.beginPath(); rCtx.arc(frx, fry, 3.2, 0, Math.PI * 2); rCtx.fill();
+
+        // Advance Mode: Extraction LZ ALPHA & Ground Signal Flares on Radar
+        if (game.missionType === 'advance') {
+          const finalWp = game.waypoints[game.waypoints.length - 1];
+          const lzx = mid + finalWp.x * scale;
+          const lzy = mid + finalWp.z * scale;
+          rCtx.strokeStyle = '#38bdf8';
+          rCtx.lineWidth = 1.2;
+          rCtx.beginPath(); rCtx.arc(lzx, lzy, 4.5, 0, Math.PI * 2); rCtx.stroke();
+        }
+        game.groundFlares.forEach((gf) => {
+          rCtx.fillStyle = '#f59e0b';
+          rCtx.beginPath(); rCtx.arc(mid + gf.x * scale, mid + gf.z * scale, 2.8, 0, Math.PI * 2); rCtx.fill();
+        });
+
+        // Enemies
+        game.enemies.forEach((e) => {
+          const rx = mid + e.x * scale;
+          const ry = mid + e.z * scale;
+          rCtx.fillStyle = e.type === 'sam' ? '#ef4444' : e.type === 'tank' ? '#f59e0b' : '#ffffff';
+          rCtx.fillRect(rx - 1.5, ry - 1.5, e.type === 'infantry' ? 2 : 3.2, e.type === 'infantry' ? 2 : 3.2);
+        });
+
+        // Gunship Orbit Position Indicator
+        const gx = mid + Math.cos(game.orbitAngle) * 48;
+        const gy = mid + Math.sin(game.orbitAngle) * 48;
+        rCtx.fillStyle = '#38bdf8';
+        rCtx.beginPath(); rCtx.arc(gx, gy, 3.2, 0, Math.PI * 2); rCtx.fill();
+      }
+
+      // =========================================================
+      // 8. HUD SYNC & INPUTS
+      // =========================================================
+      function selectWeapon(idx) {
+        game.weaponIdx = idx;
+        for (let i = 0; i < 4; i++) {
+          document.getElementById(`wpn-${i}`).classList.toggle('active', i === idx);
+        }
+      }
+
+      function cycleFlir() {
+        game.flirIdx = (game.flirIdx + 1) % FLIR_MODES.length;
+        document.getElementById('hud-flir-tag').textContent = FLIR_MODES[game.flirIdx];
+      }
+
+      function cycleZoom(dir = 1) {
+        game.zoomIdx = (game.zoomIdx + dir + ZOOM_LEVELS.length) % ZOOM_LEVELS.length;
+        document.getElementById('hud-zoom').textContent = `${ZOOM_LEVELS[game.zoomIdx].toFixed(1)}x`;
+      }
+
+      function updateHUD() {
+        const hdg = (Math.round((game.orbitAngle * 180) / Math.PI) % 360 + 360) % 360;
+        const fmt = (v) => String((v % 360 + 360) % 360).padStart(3, '0');
+        document.getElementById('compass-tape').textContent =
+          `${fmt(hdg - 30)} · ${fmt(hdg - 15)} · [${fmt(hdg)}] · ${fmt(hdg + 15)} · ${fmt(hdg + 30)}`;
+
+        const modeStatEl = document.getElementById('hud-mode-stat');
+        if (game.missionType === 'advance') {
+          modeStatEl.innerHTML = `OBJ <strong id="hud-wave" class="text-white">WP ${Math.min(game.wpIdx + 1, game.waypoints.length)}/${game.waypoints.length}</strong>`;
+        } else {
+          modeStatEl.innerHTML = `WAVE <strong id="hud-wave" class="text-white">${game.wave}</strong>`;
+        }
+
+        const stEl = document.getElementById('hud-squad-state');
+        if (game.missionType === 'defense') {
+          stEl.textContent = '駐守基地';
+          stEl.className = 'text-emerald-300';
+        } else if (game.squadState === 'CAMPING') {
+          stEl.textContent = game.forcedCamp ? '紮營休整(待命)' : `紮營討論 (${Math.ceil(game.campTimer)}s)`;
+          stEl.className = 'text-sky-300';
+        } else if (game.squadState === 'AMBUSHED') {
+          stEl.textContent = '遭遇突襲！';
+          stEl.className = 'text-red-400';
+        } else {
+          stEl.textContent = '行軍推進中';
+          stEl.className = 'text-amber-300';
+        }
+
+        document.getElementById('hud-enemies').textContent = game.enemies.length + game.enemiesToSpawn;
+        document.getElementById('hud-score').textContent = game.score;
+        document.getElementById('hud-grid').textContent =
+          `N${(34.2 + game.pan.z * 0.001).toFixed(2)} E${(68.9 + game.pan.x * 0.001).toFixed(2)}`;
+
+        const hpEl = document.getElementById('hud-friendly-hp');
+        hpEl.textContent = `${Math.round(game.friendly.hp)}%`;
+        hpEl.className = game.friendly.hp > 50 ? 'text-emerald-300' : game.friendly.hp > 25 ? 'text-amber-300' : 'text-red-400';
+
+        // Limited Ammo & Weapon Readiness
+        for (let i = 0; i < 4; i++) {
+          const bar = document.getElementById(`wpn-${i}-bar`);
+          const st = document.getElementById(`wpn-${i}-st`);
+          const ammoEl = document.getElementById(`wpn-${i}-ammo`);
+          ammoEl.textContent = game.ammo[i];
+          ammoEl.className = game.ammo[i] <= 0 ? 'font-bold text-red-400' : 'font-bold';
+
+          if (game.ammo[i] <= 0) {
+            bar.style.width = '0%';
+            st.textContent = 'EMPTY';
+          } else if (i >= 2) {
+            const pct = Math.round((1 - game.weaponCd[i] / WEAPONS[i].interval) * 100);
+            bar.style.width = `${pct}%`;
+            st.textContent = pct >= 100 ? 'RDY' : 'LOAD';
+          } else {
+            bar.style.width = `${Math.round((1 - game.weaponHeat[i]) * 100)}%`;
+            st.textContent = game.overheated[i] ? 'HOT!' : 'RDY';
+          }
+        }
+
+        document.getElementById('flare-ammo').textContent = game.flaresLeft;
+        document.getElementById('flare-status').textContent =
+          game.flaresLeft <= 0 ? 'EMPTY' : game.flareCd > 0 ? `REARM ${game.flareCd.toFixed(1)}s` : 'FLARES: RDY';
+
+        const trackBtn = document.getElementById('btn-track');
+        trackBtn.classList.toggle('active', game.trackSquad);
+
+        const orderLabel = document.getElementById('squad-order-label');
+        orderLabel.textContent = game.forcedCamp ? '拔營繼續推進' : '原地紮營休整';
+      }
+
+      // Mission Mode Selector Buttons
+      const btnModeAdv = document.getElementById('mode-advance');
+      const btnModeDef = document.getElementById('mode-defense');
+      btnModeAdv.addEventListener('click', () => {
+        game.missionType = 'advance';
+        btnModeAdv.classList.add('active');
+        btnModeDef.classList.remove('active');
+      });
+      btnModeDef.addEventListener('click', () => {
+        game.missionType = 'defense';
+        btnModeDef.classList.add('active');
+        btnModeAdv.classList.remove('active');
+      });
+
+      document.getElementById('btn-start-mission').addEventListener('click', startMission);
+      document.getElementById('btn-lock').addEventListener('click', toggleTargetLock);
+      document.getElementById('btn-flir').addEventListener('click', cycleFlir);
+      document.getElementById('btn-zoom').addEventListener('click', () => cycleZoom(1));
+      document.getElementById('btn-flare').addEventListener('click', deployFlares);
+      document.getElementById('btn-squad-order').addEventListener('click', toggleSquadCampOrder);
+      document.getElementById('btn-track').addEventListener('click', () => {
+        game.trackSquad = !game.trackSquad;
+      });
+      for (let i = 0; i < 4; i++) {
+        document.getElementById(`wpn-${i}`).addEventListener('click', () => selectWeapon(i));
+      }
+
+      const btnAudio = document.getElementById('btn-audio');
+      btnAudio.addEventListener('click', () => {
+        sfx.init();
+        sfx.setEnabled(!sfx.enabled);
+        btnAudio.textContent = sfx.enabled ? 'SFX: ON' : 'SFX: OFF';
+      });
+
+      canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+      canvas.addEventListener('pointermove', (e) => {
+        game.mouse.x = e.clientX;
+        game.mouse.y = e.clientY;
+        if (game.rightDragging) {
+          const dx = e.clientX - game.lastDrag.x;
+          const dy = e.clientY - game.lastDrag.y;
+          game.lastDrag.x = e.clientX;
+          game.lastDrag.y = e.clientY;
+          const scale = 2.6 / game.zoomCurrent;
+          const fwdG = { x: -Math.cos(game.orbitAngle), z: -Math.sin(game.orbitAngle) };
+          const rightG = { x: -Math.sin(game.orbitAngle), z: Math.cos(game.orbitAngle) };
+          game.pan.x = Math.max(-820, Math.min(820, game.pan.x - rightG.x * dx * scale + fwdG.x * dy * scale));
+          game.pan.z = Math.max(-820, Math.min(820, game.pan.z - rightG.z * dx * scale + fwdG.z * dy * scale));
+        }
+      });
+      canvas.addEventListener('pointerdown', (e) => {
+        if (!game.running) return;
+        game.mouse.x = e.clientX; game.mouse.y = e.clientY;
+        if (e.button === 2) {
+          game.rightDragging = true;
+          game.lastDrag.x = e.clientX;
+          game.lastDrag.y = e.clientY;
+          return;
+        }
+        game.firing = true;
+        fireWeapon();
+      });
+      window.addEventListener('pointerup', () => {
+        game.firing = false;
+        game.rightDragging = false;
+      });
+      canvas.addEventListener('wheel', (e) => { e.preventDefault(); cycleZoom(e.deltaY < 0 ? 1 : -1); }, { passive: false });
+
+      window.addEventListener('keydown', (e) => {
+        const k = e.key.toLowerCase();
+        game.keys[k] = true;
+        if (!game.running) return;
+        if (k === '1') selectWeapon(0);
+        else if (k === '2') selectWeapon(1);
+        else if (k === '3') selectWeapon(2);
+        else if (k === '4') selectWeapon(3);
+        else if (k === 'e') toggleTargetLock();
+        else if (k === 'f') cycleFlir();
+        else if (k === 'z') cycleZoom(1);
+        else if (k === 't') game.trackSquad = !game.trackSquad;
+        else if (k === 'g') toggleSquadCampOrder();
+        else if (k === 'm') btnAudio.click();
+        else if (e.code === 'Space' || k === 'x') { e.preventDefault(); deployFlares(); }
+      });
+      window.addEventListener('keyup', (e) => { game.keys[e.key.toLowerCase()] = false; });
+
+      // =========================================================
+      // 9. MAIN LOOP
+      // =========================================================
+      generateBattlefield();
+      let lastTime = performance.now();
+      let hudTick = 0;
+
+      function loop(now) {
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+        update(dt);
+        render();
+        hudTick += dt;
+        if (hudTick >= 0.08) { hudTick = 0; updateHUD(); }
+        requestAnimationFrame(loop);
+      }
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

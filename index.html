@@ -5,6 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>AC-130U SPOOKY II // 旗艦級空中砲艇模擬系統</title>
   <meta name="description" content="高精度 AC-130U 空中砲艇 FLIR 模擬遊戲：3D 盤旋戰場、4 種武裝（25mm/40mm/105mm/雷射導引飛彈）、熱煙粒子與戰術雷達。" />
+  <meta name="theme-color" content="#050607" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="AC-130U" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
     * { box-sizing: border-box; }
@@ -340,6 +347,13 @@
         class="w-full py-3 rounded bg-white text-black font-bold text-sm tracking-widest hover:bg-neutral-200 transition cursor-pointer"
       >
         啟動火控系統並起飛 (ENGAGE)
+      </button>
+      <button
+        id="btn-install-pwa"
+        type="button"
+        class="hidden w-full mt-2.5 py-2.5 rounded border border-emerald-400/60 bg-emerald-500/15 text-emerald-200 font-bold text-xs tracking-widest hover:bg-emerald-500/25 transition cursor-pointer"
+      >
+        ⬇ 安裝到主畫面 (INSTALL PWA 離線暢玩)
       </button>
     </div>
   </div>
@@ -3168,6 +3182,30 @@
       }
       requestAnimationFrame(loop);
     })();
+  </script>
+  <script>
+    // PWA Service Worker & Install Prompt
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+    let deferredInstallPrompt = null;
+    const installBtn = document.getElementById("btn-install-pwa");
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      if (installBtn) installBtn.classList.remove("hidden");
+    });
+    if (installBtn) {
+      installBtn.addEventListener("click", async () => {
+        if (!deferredInstallPrompt) return;
+        deferredInstallPrompt.prompt();
+        await deferredInstallPrompt.userChoice;
+        deferredInstallPrompt = null;
+        installBtn.classList.add("hidden");
+      });
+    }
   </script>
 </body>
 </html>

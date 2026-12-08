@@ -1,0 +1,20 @@
+{
+  "name": "AC-130U SPOOKY II // 空中砲艇戰術模擬",
+  "short_name": "AC-130U",
+  "description": "高精度 AC-130U 空中砲艇 FLIR 模擬遊戲：3D 盤旋戰場、4 種武裝、地面小隊護送與離線暢玩。",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#050607",
+  "theme_color": "#050607",
+  "categories": ["games", "entertainment"],
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
